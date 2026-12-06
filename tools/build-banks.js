@@ -1,10 +1,12 @@
 // 由 data/banks/*.json 生成 js/bank-*.js（浏览器直接加载，双击 index.html 也可用）
-// 用法：node tools/build-banks.js
+// 用法：node tools/build-banks.js           校验后重新生成
+//       node tools/build-banks.js --check   只校验，并检查已提交的 js 是否与 data 同步（CI 用）
 const fs = require('fs');
 const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const DATA = path.join(ROOT, 'data', 'banks');
 const OUT = path.join(ROOT, 'js');
+const CHECK_ONLY = process.argv.includes('--check');
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 const TYPES = ['single', 'multi', 'judge', 'blank', 'code'];
 
@@ -59,10 +61,17 @@ for (const id of index.banks) {
   const body = JSON.stringify(bank);
   const out = `/* 自动生成：由 data/banks/${id}.json 编译，请勿直接编辑此文件 */\n` +
     `(window.QUIZ_BANKS = window.QUIZ_BANKS || []).push(${body});\n`;
-  fs.writeFileSync(path.join(OUT, 'bank-' + id + '.js'), out, 'utf8');
+  const target = path.join(OUT, 'bank-' + id + '.js');
+  if (CHECK_ONLY) {
+    const old = fs.existsSync(target) ? fs.readFileSync(target, 'utf8').replace(/\r\n/g, '\n') : '';
+    if (old !== out) { totalErr++; console.error(`✗ js/bank-${id}.js 与 data 不一致：改完 JSON 请运行 node tools/build-banks.js 并一起提交`); }
+    else console.log(`✓ js/bank-${id}.js 已是 data 的最新编译结果（${bank.questions.length} 题）`);
+    continue;
+  }
+  fs.writeFileSync(target, out, 'utf8');
   const kb = (Buffer.byteLength(out, 'utf8') / 1024).toFixed(0);
   console.log(`✓ js/bank-${id}.js  ${bank.questions.length} 题  ${kb} KB` + (warns.length ? `  （${warns.length} 题无解析）` : ''));
 }
 
-if (totalErr) { console.error(`\n校验失败，共 ${totalErr} 处错误，未生成文件。`); process.exit(1); }
-console.log('\n全部通过。');
+if (totalErr) { console.error(`\n校验失败，共 ${totalErr} 处错误。` + (CHECK_ONLY ? '' : '未生成文件。')); process.exit(1); }
+console.log(CHECK_ONLY ? '\n校验通过，data 与 js 一致。' : '\n全部通过。');
