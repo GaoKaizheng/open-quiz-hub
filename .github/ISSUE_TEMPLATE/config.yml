@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 先看参与贡献指南
+    url: https://github.com/GaoKaizheng/open-quiz-hub/blob/main/CONTRIBUTING.md
+    about: 改题、加题库、提 PR 的规则都在这里
+  - name: 直接提 Pull Request
+    url: https://github.com/GaoKaizheng/open-quiz-hub/pulls
+    about: 会改 JSON 的话，改完直接开 PR 更快

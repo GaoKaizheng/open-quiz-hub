@@ -1,0 +1,60 @@
+name: 修订题目
+description: 题干、选项、答案或解析有误，提交修订
+title: "[修订] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        说明：题目 id 不要改（它是进度和错题本的依据）。只想改解析时，其余字段留空即可。
+  - type: dropdown
+    id: bank
+    attributes:
+      label: 哪套题库
+      options:
+        - 中国近现代史纲要（shigang）
+        - Python 程序设计（python）
+        - 其他 / 我自己的题库
+    validations:
+      required: true
+  - type: input
+    id: qid
+    attributes:
+      label: 题目 id
+      description: 在「题库管理 → 题目列表」里能找到，形如 T01-S01、P05-B12。不知道就填题干开头几个字。
+      placeholder: T03-M02
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: 现在的内容
+      description: 贴出现有题干、答案或解析（能截图也行）。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 应该改成什么
+      description: 直接写改后的完整内容，别只说"错了"。
+      placeholder: |
+        答案应为 C（原为 A）
+        解析：……（说明为什么 C 对、A 错在哪里）
+    validations:
+      required: true
+  - type: textarea
+    id: basis
+    attributes:
+      label: 依据
+      description: 教材章节页码、老师确认、原始题面、官方文件等。有依据的修订优先合并。
+      placeholder: 教材第 4 章第 2 节，原文"……"
+    validations:
+      required: true
+  - type: checkboxes
+    id: ack
+    attributes:
+      label: 确认
+      options:
+        - label: 我不会修改题目 id
+          required: true
+        - label: 我可以在 Issue 里直接贴导出内容，由维护者代为提交
+          required: false

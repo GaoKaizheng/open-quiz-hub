@@ -1,0 +1,57 @@
+name: 报错与建议
+description: 页面打不开、记录丢失、判分异常等问题，或对功能提建议
+title: "[问题] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。提交前请先看一遍 [参与贡献](https://github.com/GaoKaizheng/open-quiz-hub/blob/main/CONTRIBUTING.md)，并确认这个问题还没人报过。
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 类型
+      options:
+        - 页面无法打开 / 白屏
+        - 做题记录或错题本丢失
+        - 判分或答案有误
+        - 导入题库失败
+        - 显示或排版问题
+        - 功能建议
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: 问题描述
+      description: 发生了什么，你期望是什么。
+      placeholder: 例如：在「错题本」点"重做错题"后，第一题显示的是别的题。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 越具体越好，写明点了哪里、输入了什么。
+      placeholder: |
+        1. 打开题库「中国近现代史纲要」
+        2. 进入「专题一」顺序练习
+        3. 答错第 1 题后返回首页
+        4. ……
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: 在哪儿遇到的
+      description: 线上地址、本地双击打开的 index.html，或某个浏览器/版本。
+      placeholder: 例如：https://gaokaizheng.github.io/open-quiz-hub/ ，Edge 最新版，Windows 11
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息（可选）
+      description: 截图、浏览器控制台报错、导出的备份文件说明等。
+    validations:
+      required: false
