@@ -232,12 +232,13 @@ function home() {
         '<div class="tmeta"><div class="muted small">' + counts + '<br>已做 ' + p.done + '/' + p.total + (p.rate != null ? ' · 正确率 ' + p.rate + '%' : '') + '</div><div class="progress"><i style="width:' + (p.total ? p.done / p.total * 100 : 0) + '%"></i></div></div></div>';
     }).join('') + '</div>';
   if (session) document.getElementById('btnResume').onclick = function () { location.hash = '#/practice'; };
-  document.getElementById('btnRandom').onclick = randomModal;
+  document.getElementById('btnRandom').onclick = function () { randomModal(); };
   var be = document.getElementById('btnExam'); if (be) be.onclick = examModal;
   Array.prototype.forEach.call(app.querySelectorAll('.tcard'), function (el) { el.onclick = function () { location.hash = '#/topic/' + encodeURIComponent(el.dataset.topic); }; });
 }
 
 function randomModal(typeFilter, topicName) {
+  if (typeof typeFilter !== 'string') { typeFilter = ''; topicName = ''; }   // 防止把点击事件当成题型传进来
   var list = questions().filter(function (q) { return (!typeFilter || q.type === typeFilter) && (!topicName || q.topic === topicName); });
   var tps = []; list.forEach(function (q) { if (tps.indexOf(q.topic) < 0) tps.push(q.topic); });
   openModal('<h3 style="margin-top:0">随机练习' + (typeFilter ? ' · ' + typeName(typeFilter) : '') + '</h3>' +
