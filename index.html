@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>开放式交互刷题网页</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">交互刷题</div>
+  <select id="bankSelect" class="bank-select" title="切换题库" aria-label="切换题库"></select>
+  <nav class="nav">
+    <a href="#/home" data-nav="home">首页</a>
+    <a href="#/wrong" data-nav="wrong">错题本</a>
+    <a href="#/fav" data-nav="fav">收藏</a>
+    <a href="#/recite" data-nav="recite">背题模式</a>
+    <a href="#/manage" data-nav="manage">题库管理</a>
+  </nav>
+  <div class="save-state" id="saveState"></div>
+</header>
+<main class="container" id="app"></main>
+<div id="modal" class="modal hidden"><div class="modal-box card" id="modalBox"></div></div>
+<div class="toast" id="toast"></div>
+
+<!-- 题库数据：每个文件向 QUIZ_BANKS 追加一个题库，新增题库时照此添加一个 script 标签即可 -->
+<script src="js/bank-shigang.js"></script>
+<script src="js/bank-python.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
