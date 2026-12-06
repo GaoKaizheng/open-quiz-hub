@@ -77,7 +77,7 @@ globalThis.document = {
     if (sel === '#opts .opt[data-opt="A"]') return new El('opt');
     return new El('q');
   },
-  querySelectorAll(sel) { if (sel === '.opt-row') { if (els.tabBody) return els.tabBody.querySelectorAll('.opt-row'); if (els.app) return els.app.querySelectorAll('.opt-row'); } return []; }, createElement() { return new El('tmp'); },
+  querySelectorAll(sel) { if (sel === '.opt-row') { if (els.tabBody) return els.tabBody.querySelectorAll('.opt-row'); if (els.app) return els.app.querySelectorAll('.opt-row'); } if (sel === '#rndTopics input:checked' && els.modalBox) return els.modalBox.querySelectorAll(sel); return []; }, createElement() { return new El('tmp'); },
   addEventListener(t, f) { handlers['doc:' + t] = f; },
 };
 globalThis.window = { addEventListener(t, f) { handlers['win:' + t] = f; }, scrollTo() {}, QUIZ_BANKS: [] };
@@ -112,7 +112,26 @@ function setSession(ids, mode) { const st = T().bankState(S().current); st.sessi
   check('localStorage 写入主存储与镜像', !!store['quiz-hub-v2'] && !!store['quiz-hub-v2-mirror']);
   check('无做题记录时显示备份提示', app().includes('还没有这个题库的做题记录'));
 
-    // 2. 专题页
+    // 2. 随机练习（首页按钮不能把点击事件当题型）
+  els.btnRandom.click();
+  check('首页随机练习弹出设置', els.modalBox._h.includes('随机练习') && els.modalBox._h.includes('题量'), els.modalBox._h.slice(0, 120));
+  check('随机练习默认包含全部专题', (els.modalBox._h.match(/type="checkbox"/g) || []).length === 12, (els.modalBox._h.match(/type="checkbox"/g) || []).length);
+  check('随机练习题量下拉显示 180 题', els.modalBox._h.includes('全部（180 题）'), els.modalBox._h.match(/全部（[^）]*）/));
+  values.rndCount = '10'; els.mOk.click();
+  check('随机练习开始 10 题', !!S().banks.shigang.session && S().banks.shigang.session.ids.length === 10, JSON.stringify(S().banks.shigang.session && S().banks.shigang.session.ids.length));
+  check('随机练习进入练习页', location.hash === '#/practice' && app().includes('第 1 / 10 题'), app().slice(0, 80));
+
+  // 3. 专题页按题型随机（同样不能把事件当参数）
+  go('#/topic/' + encodeURIComponent('专题一'));
+  const rndBtn = els.app.querySelectorAll('[data-random]')[0];
+  check('专题页渲染随机按钮', !!rndBtn, 'no data-random');
+  rndBtn.click();
+  check('专题随机只含该题型', els.modalBox._h.includes('随机练习 · 单选') && els.modalBox._h.includes('全部（10 题）'), els.modalBox._h.slice(0, 100));
+  values.rndCount = '0'; els.mOk.click();
+  check('专题随机全部 10 题', S().banks.shigang.session.ids.length === 10 && S().banks.shigang.session.topic === '专题一');
+  S().banks.shigang.session = null;
+
+  // 4. 专题页
   go('#/topic/' + encodeURIComponent('专题一'));
   check('专题页渲染题型分区', app().includes('顺序练习') && app().includes('单选') && app().includes('15 题'));
 
