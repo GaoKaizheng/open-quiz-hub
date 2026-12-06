@@ -1,0 +1,22 @@
+name: 校验题库与页面
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: 校验题库格式，并检查已提交的 js 是否与 data 同步
+        run: node tools/build-banks.js --check
+
+      - name: 页面流程测试
+        run: node tests/flow-test.js

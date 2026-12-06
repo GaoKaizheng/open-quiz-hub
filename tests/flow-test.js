@@ -1,0 +1,369 @@
+// 流程测试：最小化 DOM 模拟 + 真实脚本（CI 与本地共用，node tests/flow-test.js）
+const fs = require('fs');
+const path = require('path');
+const ROOT = path.join(__dirname, '..');
+const appSrc = fs.readFileSync(path.join(ROOT, 'js', 'app.js'), 'utf8').replace(/\nboot\(\);\s*\}\)\(\);\s*$/, `
+globalThis.__T = { parseImport, questions, byId, bankState, recordResult, getS: () => S, setS: v => { S = v; }, setBank: id => { S.current = id; }, save };
+boot();
+})();
+`);
+
+const store = {};
+globalThis.localStorage = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+
+const els = {}, values = {}, handlers = {};
+function El(id) { this.id = id; this.innerHTML = ''; this.textContent = ''; this.dataset = {}; this.style = {}; this._d = false; this._explicit = false; this.checked = false; this.value = undefined; this._h = ''; this.classList = { add() {}, remove() {}, toggle() {} }; }
+Object.defineProperty(El.prototype, 'disabled', { get() { return this._d; }, set(v) { this._d = v; this._explicit = true; } });
+Object.defineProperty(El.prototype, 'innerHTML', { get() { return this._h; }, set(v) { this._h = v; this._cache = {}; if (this.id === 'resultBox' || this.id === 'codeResult' || this.id === 'impPreview') { els.app._h = (els.app._h || '') + v; } if (this.id === 'app' || this.id === 'tabBody' || this.id === 'modalBox') for (const k in els) { if (k !== 'app' && k !== 'tabBody' && k !== 'modalBox') els[k]._explicit = false; } } });
+El.prototype.addEventListener = function () {};
+El.prototype.click = function () { if (this.onclick) this.onclick({ target: this }); };
+El.prototype.scrollIntoView = function () {}; El.prototype.focus = function () {}; El.prototype.remove = function () {}; El.prototype.select = function () {};
+El.prototype.insertAdjacentHTML = function (pos, html) { this._h += html; if (this.id === 'resultBox' || this.id === 'codeResult') els.app._h += html; };
+El.prototype.querySelectorAll = function (sel) {
+  if (sel === '.tab') sel = '[data-tab]';
+  if (sel === '.pal') sel = '[data-i]';
+  const ck = this.id + '|' + sel; if (this._cache && this._cache[ck]) return this._cache[ck]; this._cache = this._cache || {}; const __r = this._qa(sel); this._cache[ck] = __r; return __r; };
+El.prototype._qa = function (sel) {
+  if (sel === '#opts .opt' || sel === '.opt') {
+    const m = this._h.match(/<button class="opt[^"]*" data-opt="([A-F])"/g) || [];
+    return m.map(s => { const L = s.match(/data-opt="([A-F])"/)[1]; const e = new El('opt'); e.dataset.opt = L; return e; });
+  }
+  if (sel === '#rndTopics input:checked') return (this._h.match(/value="[^"]+" checked/g) || []).map(s => ({ value: s.slice(7, -9) }));
+  const dm = sel.match(/^\[data-([\w-]+)\]$/);
+  if (dm) {
+    const re = new RegExp('<button[^>]*data-' + dm[1] + '="([^"]*)"', 'g'); const out = []; let x;
+    const html = (els.app._h || '') + '\n' + ((els.tabBody && els.tabBody._h) || '') + '\n' + ((els.modalBox && els.modalBox._h) || '');
+    while ((x = re.exec(html))) { const e = new El('btn'); e.dataset[dm[1]] = x[1]; out.push(e); }
+    return out;
+  }
+  if (sel === '.opt-row') {
+    const n = (this._h.match(/class="opt-row"/g) || []).length;
+    const rows = [];
+    for (let i = 0; i < n; i++) {
+      const r = new El('row'); r._idx = i;
+      r.querySelector = (s2) => {
+        if (s2 === 'input[type=text]') return { value: values['rop' + i] !== undefined ? values['rop' + i] : '选项' + i };
+        const L = ['A', 'B', 'C', 'D', 'E', 'F'][i];
+        return { value: s2.match(/value="([A-F])"/) ? s2.match(/value="([A-F])"/)[1] : L, checked: values['rchk' + i] === true };
+      };
+      rows.push(r);
+    }
+    return rows;
+  }
+  return [];
+};
+El.prototype.querySelector = function () { return new El('q'); };
+
+const FIXED = ['app', 'modal', 'modalBox', 'toast', 'tabBody', 'saveState', 'bankSelect'];
+function findTag(id) {
+  for (const h of [els.app && els.app._h, els.modalBox && els.modalBox._h, els.tabBody && els.tabBody._h, els.bankSelect && els.bankSelect._h]) {
+    if (!h) continue; const m = h.match(new RegExp('<[a-z]+[^>]*\\sid="' + id + '"[^>]*>')); if (m) return m[0];
+  }
+  return null;
+}
+globalThis.document = {
+  body: new El('body'),
+  getElementById(id) {
+    if (FIXED.includes(id)) { if (!els[id]) els[id] = new El(id); }
+    else {
+      const tag = findTag(id); if (!tag) return null;
+      if (!els[id]) els[id] = new El(id); if (!els[id]._explicit) { els[id]._d = /\sdisabled[\s>]/.test(tag); els[id].checked = /\schecked[\s>]/.test(tag); }
+    }
+    if (id in values) els[id].value = values[id];
+    return els[id];
+  },
+  querySelector(sel) {
+    if (/^\.opt\[data-opt="[A-F]"\]$/.test(sel)) { const L = sel.match(/"([A-F])"/)[1]; const html = els.app._h || ''; if (!html.includes('data-opt="' + L + '"')) return null; const e = new El('opt'); e.dataset.opt = L; return e; }
+    if (sel === '#opts .opt[data-opt="A"]') return new El('opt');
+    return new El('q');
+  },
+  querySelectorAll(sel) { if (sel === '.opt-row') { if (els.tabBody) return els.tabBody.querySelectorAll('.opt-row'); if (els.app) return els.app.querySelectorAll('.opt-row'); } return []; }, createElement() { return new El('tmp'); },
+  addEventListener(t, f) { handlers['doc:' + t] = f; },
+};
+globalThis.window = { addEventListener(t, f) { handlers['win:' + t] = f; }, scrollTo() {}, QUIZ_BANKS: [] };
+globalThis.location = { _h: '#/home', get hash() { return this._h; }, set hash(v) { this._h = v; if (handlers['win:hashchange']) handlers['win:hashchange'](); } };
+globalThis.confirm = () => true; globalThis.alert = () => {};
+globalThis.indexedDB = undefined;
+const URL = { createObjectURL: () => '', revokeObjectURL() {} }; globalThis.URL = URL; globalThis.Blob = class { };
+
+for (const f of ['bank-shigang.js', 'bank-python.js']) new Function(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'))();
+
+const results = [];
+function check(name, cond, extra) { results.push([cond ? 'PASS' : 'FAIL', name, cond ? '' : String(extra === undefined ? '' : extra)]); }
+const app = () => els.app._h || '';
+const tab = () => els.tabBody._h || '';
+const key = k => handlers['doc:keydown']({ key: k, target: { tagName: 'BODY' }, preventDefault() {} });
+const T = () => globalThis.__T;
+const S = () => T().getS();
+const tick = () => new Promise(r => setTimeout(r, 20));
+function go(h) { location.hash = h; }
+function setSession(ids, mode) { const st = T().bankState(S().current); st.session = { mode: mode || 'order', topic: '', ids, i: 0, results: {}, startAt: Date.now() }; }
+
+(async () => {
+  new Function(appSrc)();
+  await tick();
+
+  // 1. 启动与首页
+  check('启动后状态已建立', !!S() && S().v === 2);
+  check('首页渲染题库名与 180 题', app().includes('中国近现代史纲要') && app().includes('共 180 题'), app().slice(0, 200));
+  check('首页渲染 12 个专题卡片', (app().match(/class="card tcard"/g) || []).length === 12);
+  check('题库下拉包含两个题库', (els.bankSelect._h.match(/<option/g) || []).length === 2);
+  check('顶栏显示保存状态', els.saveState._h.includes('数据已保存在本机'), els.saveState._h);
+  check('localStorage 写入主存储与镜像', !!store['quiz-hub-v2'] && !!store['quiz-hub-v2-mirror']);
+  check('无做题记录时显示备份提示', app().includes('还没有这个题库的做题记录'));
+
+    // 2. 专题页
+  go('#/topic/' + encodeURIComponent('专题一'));
+  check('专题页渲染题型分区', app().includes('顺序练习') && app().includes('单选') && app().includes('15 题'));
+
+  // 3. 单选练习
+  const sg = T().questions();
+  const t1 = sg.filter(q => q.topic === '专题一').map(q => q.id);
+  setSession(t1); go('#/practice');
+  check('练习页显示第一题与进度', app().includes('中国近现代史的时限是') && app().includes('第 1 / 15 题'));
+  key('A');   // 正确答案 D，故意答错
+  check('答错后同屏显示结果、正确答案与解析', app().includes('回答错误') && app().includes('正确答案</div><div class="ab-main">D') && app().includes('class="analysis"'), app().slice(0, 300));
+  check('解析标注 AI 编写', app().includes('AI 编写，可修改'));
+  check('错题自动收录', S().banks.shigang.wrong['T01-S01'] && S().banks.shigang.wrong['T01-S01'].streak === 0);
+  check('答错后下一题按钮可用', els.btnNext._d === false);
+  key('Enter');
+  check('回车进入下一题', app().includes('第 2 / 15 题'));
+  key('C');
+  check('单选答对显示回答正确', app().includes('回答正确'));
+  const q1 = T().byId('T01-S01');
+  T().recordResult(q1, true); check('错题答对一次计数为 1', S().banks.shigang.wrong['T01-S01'].streak === 1);
+  T().recordResult(q1, false); check('中途答错重新计数', S().banks.shigang.wrong['T01-S01'].streak === 0);
+  T().recordResult(q1, true); T().recordResult(q1, true);
+  check('连续答对两次后自动移出', !S().banks.shigang.wrong['T01-S01']);
+  els.btnFav.click();
+  check('收藏写入状态', !!S().banks.shigang.fav['T01-S02']);
+
+  // 4. 多选
+  setSession(['T02-M01']); go('#/practice');
+  check('多选显示提交按钮', app().includes('提交答案') && app().includes('id="btnSubmit" disabled'));
+  key('A'); key('C');
+  check('多选选择后提交可用', els.btnSubmit._d === false);
+  key('Enter');
+  check('多选提交后判定并显示答案', app().includes('回答错误') && app().includes('A B C'));
+  key('Enter');
+  check('练习完成显示结果页', app().includes('本次练习完成') && app().includes('本轮错题（1）'));
+  check('完成页提供重做本轮错题', app().includes('重做本轮错题'));
+  els.btnHome.click();
+  check('返回首页后结束会话', S().banks.shigang.session === null && location.hash === '#/home');
+
+  // 5. 错题本 / 收藏 / 背题
+  go('#/wrong');
+  check('错题本页面列出 T02-M01', app().includes('错题本') && app().includes('鸦片战争成为中国近代史的起点'), app().slice(0, 200));
+  const rm = els.app.querySelectorAll('[data-remove]')[0]; rm.click();
+  check('手动移出错题本', !S().banks.shigang.wrong['T02-M01']);
+  go('#/fav');
+  check('收藏页列出 T01-S02', app().includes('收藏题') && app().includes('1 题') && app().includes(T().byId('T01-S02').stem.slice(0, 10)));
+  go('#/recite');
+  check('背题页显示答案与解析', app().includes('答案：') && app().includes('class="analysis"'));
+  values.reciteHide = true; els.reciteHide.checked = true;
+  els.reciteHide.onchange({ target: { checked: true } });
+  check('自测模式隐藏答案', app().includes('显示答案') && !app().includes('class="analysis"'));
+  const show = els.app.querySelectorAll('[data-show]')[0]; show.click();
+  check('点击显示答案', app().includes('class="analysis"'));
+  els.reciteHide.onchange({ target: { checked: false } });
+
+  // 6. 模拟考试
+  go('#/home'); els.btnExam.click();
+  check('考试设置弹窗', els.modalBox._h.includes('模拟考试设置'));
+  values.ex_single = '15'; values.ex_multi = '5'; values.ex_judge = '0'; values.exMin = '30';
+  els.mOk.onclick();
+  const ex = S().banks.shigang.exam;
+  check('考试生成 20 题', ex.ids.length === 20 && ex.counts.single === 15 && ex.counts.multi === 5, JSON.stringify(ex.counts));
+  check('考试中不显示答案', app().includes('交卷') && !app().includes('回答正确'));
+  els.app.querySelectorAll('#opts .opt')[0].onclick();
+  check('考试作答记录', Object.keys(S().banks.shigang.exam.picked).length === 1);
+  els.btnHandIn.click();
+  check('交卷后显示成绩与回顾', app().includes('模拟考试成绩') && app().includes('逐题回顾') && S().banks.shigang.exam.submitted);
+  check('考试结果包含同屏答案', app().includes('class="answer-box"') && app().includes('class="analysis"'));
+
+  // 7. 切换到 Python 题库
+  T().setBank('python'); go('#/home');
+  check('切换题库后首页为 Python 题库', app().includes('Python') && app().includes('共 370 题'), app().slice(0, 200));
+  const py = T().questions();
+  check('Python 题库题型统计', ['single', 'judge', 'blank', 'code'].every(t => py.some(q => q.type === t)) && !py.some(q => q.type === 'multi'));
+
+  // 判断题
+  const jq = py.find(q => q.type === 'judge');
+  setSession([jq.id, jq.id]); go('#/practice');
+  check('判断题显示正确/错误', app().includes('判断下列说法是否正确') && (app().match(/judge-opt/g) || []).length === 2);
+  key(jq.answer === 'T' ? 'A' : 'B');
+  check('判断题答对', app().includes('回答正确'));
+
+  // 填空题
+  const bq = py.find(q => q.type === 'blank');
+  setSession([bq.id]); go('#/practice');
+  check('填空题显示输入框', app().includes('id="blankInput"'));
+  const ansAlt = (bq.answer && bq.answer[0]) || bq.answerText;
+  els.blankInput.value = '   ' + ansAlt.toUpperCase() + ' ';
+  els.btnBlankSubmit.onclick();
+  check('填空自动判对（忽略大小写空格）', app().includes('回答正确'), app().slice(0, 200));
+  setSession([bq.id]); go('#/practice');
+  els.blankInput.value = '完全不同的答案'; els.btnBlankSubmit.onclick();
+  check('填空不一致时进入自评', app().includes('未能自动判定') && app().includes('我答对了'));
+  els.btnSelfBad.onclick();
+  check('自评答错计入错题本', app().includes('回答错误') && !!S().banks.python.wrong[bq.id]);
+
+  // 代码题
+  const cq = py.find(q => q.type === 'code');
+  setSession([cq.id]); go('#/practice');
+  check('代码题显示编辑器与题目描述', app().includes('id="codeArea"') && app().includes('class="kv"'));
+  els.btnReveal.onclick();
+  check('参考代码与自评按钮出现', !!document.getElementById('btnCodeOk') && app().includes('参考代码') && app().includes('请对照参考代码自评'));
+  document.getElementById('btnCodeOk').onclick();
+  check('自评已掌握计入正确', S().banks.python.session.results[cq.id].correct === true);
+
+  // 8. 批量导入：简洁格式
+  const sample = `# 专题十四
+一、单选题
+1.测试单选题（ B ）。
+A.选项一
+B.选项二
+C.选项三
+D.选项四
+2.测试多选题（ A,C ）。
+A.选项一
+B.选项二
+C.选项三
+D.选项四
+3.测试答案在末尾的题目（　　）。
+A.选项一
+B.选项二
+C.选项三
+D.选项四
+答案：A,B,D
+4.缺少答案的题目（　　）。
+A.选项一
+B.选项二
+判断题
+1.Python 是解释型语言。
+答案：正确
+解析：Python 由解释器逐行执行。
+2.列表是不可变对象。
+答案：错误
+填空题
+1.表达式 3 and 5 的值为____。
+答案：5
+2.文件后缀名____。
+答案：.py 或 py
+代码题
+1.求两数之和
+描述：输入两个整数，输出它们的和
+参考代码：
+a, b = map(int, input().split())
+print(a + b)
+2.输出 Hello
+参考代码：
+print("Hello")
+`;
+  const imp = T().parseImport(sample, '专题一', 'single');
+  check('简洁格式解析出 10 题', imp.questions.length === 10, JSON.stringify(imp.errors));
+  check('题型识别', imp.questions.map(q => q.type).join(',') === 'single,multi,multi,single,judge,judge,blank,blank,code,code', imp.questions.map(q => q.type).join(','));
+  check('单选/多选答案识别', imp.questions[0].answer.join('') === 'B' && imp.questions[1].answer.join('') === 'AC' && imp.questions[2].answer.join('') === 'ABD');
+  check('题干括号答案清理', imp.questions[0].stem === '测试单选题（　　）。', imp.questions[0].stem);
+  check('专题识别', imp.questions[0].topic === '专题十四' && imp.questions[4].topic === '专题十四');
+  check('判断题答案与解析', imp.questions[4].answer === 'T' && imp.questions[4].analysis.includes('解释器') && imp.questions[5].answer === 'F');
+  check('填空题多种写法', imp.questions[6].answer.join('|') === '5' && imp.questions[7].answer.join('|') === '.py|py');
+  check('代码题参考代码与描述', imp.questions[8].refCode.includes('map(int') && imp.questions[8].desc.length === 1 && imp.questions[9].refCode === 'print("Hello")', imp.questions[8].refCode + ' / ' + imp.questions[9].refCode);
+  check('错误提示第 4 题', imp.errors.length === 1 && imp.errors[0].includes('第 4 题'), JSON.stringify(imp.errors));
+
+  // 9. 批量导入：带解析的表格格式
+  const md = `# 作业一：Python 基础
+## 单选题
+### 单选题 1. 下面哪个是合法的变量名（　　）。
+| A | 1var |
+| B | _name |
+| C | var-name |
+| D | class |
+正确答案：B
+解析：标识符不能以数字开头，不能含连字符，class 是关键字。
+## 判断题
+### 判断题 1. Python 是解释型语言。
+正确答案：正确
+解析：Python 代码由解释器逐行执行。
+## 代码题
+### 代码题 1. 两数之和（分值：10）
+| 完整题目 |
+| :--- |
+| 输入两个整数，输出它们的和 |
+- 样例输入：1 2
+- 样例输出：3
+正确答案：
+解析：使用 map 函数读取输入。
+参考代码：
+| 参考代码 |
+| :--- |
+| a, b = map(int, input().split()) |
+| print(a + b) |`;
+  const imp2 = T().parseImport(md, '默认', 'single');
+  check('表格格式解析出 3 题', imp2.questions.length === 3, JSON.stringify(imp2.errors));
+  check('表格格式题型与答案', imp2.questions[0].type === 'single' && imp2.questions[0].answer.join('') === 'B' && imp2.questions[0].options[1] === '_name', JSON.stringify(imp2.questions[0]));
+  check('表格格式专题与解析', imp2.questions[0].topic === '作业一' && imp2.questions[0].analysis.includes('关键字'));
+  check('表格格式代码题', imp2.questions[2].type === 'code' && imp2.questions[2].score === '10' && imp2.questions[2].refCode.includes('print(a + b)') && imp2.questions[2].desc.length === 2, JSON.stringify(imp2.questions[2]));
+
+  // 10. 题库管理
+  go('#/manage');
+  check('题库管理页题目列表', tab().includes('全部专题') && tab().includes('<table'));
+  values.fType = 'code'; els.fType.onchange({ target: { value: 'code' } });
+  check('按题型筛选代码题', tab().includes('36 题'), tab().match(/\d+ 题/));
+  values.fType = ''; els.fType.onchange({ target: { value: '' } });
+  // 导入到当前题库
+  els.app.querySelectorAll('[data-tab]') ; // 占位
+  go('#/manage');
+  // 切到批量导入 tab
+  const tabs = els.app.querySelectorAll('[data-tab]'); tabs.find(t => t.dataset.tab === 'import').click();
+  check('批量导入页渲染', tab().includes('批量导入题目') && tab().includes('id="impText"'));
+  values.impText = sample; values.impNewTopic = ''; values.impTopic = '作业一'; values.impType = 'single';
+  document.getElementById('btnPreview').onclick();
+  check('预览解析结果', document.getElementById('impInfo').textContent.includes('识别到 10 题'));
+  document.getElementById('btnImport').onclick();
+  check('导入后自定义题目 10 题', S().banks.python.custom.length === 10 && tab().includes('测试单选题'));
+  // 编辑内置题
+  const ed = els.tabBody.querySelectorAll('[data-edit]')[0]; const edId = ed.dataset.edit; ed.click();
+  check('编辑页打开', tab().includes('编辑题目') && tab().includes('id="eStem"'));
+  values.eAnalysis = '我修改的解析'; values.rchk0 = true; values.eStem = T().byId(edId).stem; values.eTopic = T().byId(edId).topic; values.eType = 'single'; document.getElementById('btnSave').onclick();
+  const ovId = Object.keys(S().banks.python.overrides)[0]; console.log('OV', JSON.stringify(Object.keys(S().banks.python.overrides)), S().banks.python.custom.length);
+  check('内置题修改保存为覆盖', !!ovId && S().banks.python.overrides[ovId].analysis === '我修改的解析' && T().byId(ovId).analysis === '我修改的解析');
+  check('覆盖后内置原题未被篡改', window.QUIZ_BANKS[1].questions.find(q => q.id === ovId).analysis !== '我修改的解析');
+  // 删除与恢复
+  go('#/manage'); const dl = els.tabBody.querySelectorAll('[data-del]')[0]; const dlId = T().questions()[0].id; dl.click();
+  check('删除内置题后从列表消失', !!S().banks.python.deleted[dlId] && T().questions().length === 370 + 10 - 1);
+  check('已删除列表可恢复', tab().includes('已删除的题目'));
+  els.tabBody.querySelectorAll('[data-restore]')[0].click();
+  check('恢复删除', !S().banks.python.deleted[dlId]);
+  // 新建题库
+  go('#/manage'); els.app.querySelectorAll('[data-tab]').find(t => t.dataset.tab === 'banks').click();
+  values.newBankName = '测试题库'; els.btnNewBank.onclick();
+  check('新建空题库并切换', S().userBanks.length === 1 && S().current === S().userBanks[0].id && (els.bankSelect._h.match(/<option/g) || []).length === 3);
+  go('#/home');
+  check('空题库首页提示', app().includes('当前没有题库') || app().includes('共 0 题'), app().slice(0, 120));
+  go('#/manage'); els.app.querySelectorAll('[data-tab]').find(t => t.dataset.tab === 'banks').click();
+  els.tabBody.querySelectorAll('[data-delbank]')[0].click();
+  check('删除题库', S().userBanks.length === 0 && S().current === 'shigang');
+  T().setBank('python'); T().save();
+
+  // 11. 持久化：用同一存储重新启动
+  const before = { wrong: Object.keys(S().banks.python.wrong).length, custom: S().banks.python.custom.length, ov: Object.keys(S().banks.python.overrides).length, fav: Object.keys(S().banks.shigang.fav).length };
+  for (const k in els) delete els[k];
+  new Function(appSrc)();
+  await tick();
+  const S2 = T().getS();
+  check('重新启动后错题本保留', Object.keys(S2.banks.python.wrong).length === before.wrong);
+  check('重新启动后自定义题、修改、收藏保留', S2.banks.python.custom.length === before.custom && Object.keys(S2.banks.python.overrides).length === before.ov && Object.keys(S2.banks.shigang.fav).length === before.fav);
+  go('#/home'); await tick();
+  check('重新启动后题库选择恢复', S2.current === 'python' && app().includes('Python 程序设计') && /共 \d+ 题/.test(app()), S2.current);
+
+  // 12. 存储不可用时的提示
+  for (const k in els) delete els[k]; localStorage.setItem = () => { throw new Error('x'); };
+  new Function(appSrc)(); await tick();
+  check('存储不可用时顶栏警告', els.saveState._h.includes('无法保存数据'), els.saveState._h);
+
+  const fails = results.filter(r => r[0] === 'FAIL');
+  for (const r of results) console.log(r.join('  '));
+  console.log(`\n${results.length - fails.length}/${results.length} passed`);
+  process.exit(fails.length ? 1 : 0);
+})().catch(e => { for (const r of results) console.log(r.join('  ')); console.error('TEST CRASH', e); process.exit(2); });
