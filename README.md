@@ -55,12 +55,21 @@
 开放式交互刷题网页/
 ├── index.html              入口，双击即用
 ├── css/style.css           全部样式
+├── data/banks/
+│   ├── index.json          题库清单（决定编译顺序与内置题库集合）
+│   ├── shigang.json        题库：中国近现代史纲要（180 题，一题一行）
+│   └── python.json         题库：Python 大一上作业题（370 题，一题一行）
 ├── js/
-│   ├── bank-shigang.js     题库：中国近现代史纲要（180 题）
-│   ├── bank-python.js      题库：Python 大一上作业题（370 题）
+│   ├── bank-shigang.js     由 data/banks/shigang.json 编译生成，勿手改
+│   ├── bank-python.js      由 data/banks/python.json 编译生成，勿手改
 │   └── app.js              程序主体：页面、判分、错题本、存储、导入
+├── tools/
+│   ├── build-banks.js      JSON → js 编译，并校验题目格式
+│   └── export-to-json.js   由 js 反向导出 JSON（迁移用）
 └── README.md
 ```
+
+**改题只改 `data/banks/*.json`**：每道题占一行，改完运行 `node tools/build-banks.js` 重新编译，它会先校验（题号重复、答案越界、缺字段等）再生成 `js/bank-*.js`。校验不过就不生成，避免把坏数据带进页面。
 
 ## 怎么加自己的题库
 
@@ -70,35 +79,25 @@
 
 进「题库管理 → 批量导入」，把整理好的文本粘进去，点“预览解析结果”，没问题再点“导入”。可以导入当前题库，也可以顺便新建一个题库。
 
-**2）整理成题库文件再导入**
+**2）整理成 JSON 文件，放进项目里（适合随仓库分发）**
 
-按下面的格式导出/手写一个 JSON 文件，在「题库管理 → 题库管理 → 导入题库文件」里选择它：
+在 `data/banks/` 下新建 `我的题库.json`，格式如下（一道题一行即可），然后在 `data/banks/index.json` 的 `banks` 数组里加上这个文件名（不含 `.json`），最后运行 `node tools/build-banks.js` 生成 `js/bank-我的题库.js`，并在 `index.html` 里按顺序加一行 `<script src="js/bank-我的题库.js"></script>`（放在 `js/app.js` 之前）。
 
 ```json
 {
-  "app": "quiz-hub", "format": "bank", "version": 2,
+  "id": "mybank",
   "name": "题库名称",
   "subtitle": "一句话说明",
   "topics": [{ "name": "专题一", "title": "专题副标题" }],
   "questions": [
-    { "id": "Q001", "topic": "专题一", "type": "single",
-      "stem": "题干（　　）。", "options": ["选项一", "选项二", "选项三", "选项四"],
-      "answer": ["B"], "analysis": "解析文字" }
+    { "id": "Q001", "topic": "专题一", "type": "single", "stem": "题干（　　）。", "options": ["选项一", "选项二", "选项三", "选项四"], "answer": ["B"], "analysis": "解析文字" }
   ]
-  }
+}
 ```
 
-**3）写一个题库脚本（适合题目很多、想随项目一起分发）**
+**3）只在网页里用，不进仓库**
 
-在 `js/` 下新建一个文件，照 `bank-shigang.js` 的写法：
-
-```js
-(window.QUIZ_BANKS = window.QUIZ_BANKS || []).push({
-  id: 'mybank', name: '我的题库', subtitle: '', topics: [], questions: [...]
-});
-```
-
-然后在 `index.html` 里 `js/app.js` **之前**加一行 `<script src="js/mybank.js"></script>`。
+「题库管理 → 题库管理 → 导入题库文件」，选一个此前导出的题库 JSON 就行，它只会留在你自己的浏览器里。
 
 ## 导入文本格式说明
 
