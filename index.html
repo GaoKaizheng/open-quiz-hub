@@ -12,11 +12,13 @@
   <select id="bankSelect" class="bank-select" title="切换题库" aria-label="切换题库"></select>
   <nav class="nav">
     <a href="#/home" data-nav="home">首页</a>
+    <a href="#/study" data-nav="study">学习</a>
     <a href="#/wrong" data-nav="wrong">错题本</a>
     <a href="#/fav" data-nav="fav">收藏</a>
     <a href="#/recite" data-nav="recite">背题模式</a>
     <a href="#/manage" data-nav="manage">题库管理</a>
   </nav>
+  <button class="btn small ghost icon-btn" id="btnTheme" title="外观设置">外观</button>
   <div class="save-state" id="saveState"></div>
 </header>
 <main class="container" id="app"></main>
@@ -27,6 +29,8 @@
 <script src="js/bank-shigang.js"></script>
 <script src="js/bank-python.js"></script>
 <script src="js/bank-gongan.js"></script>
+<!-- 学习模式讲义（可选）：由 data/study/<题库>.json 编译，没有也可以正常使用 -->
+<script src="js/study-gongan.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

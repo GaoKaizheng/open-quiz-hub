@@ -24,6 +24,14 @@ El.prototype.querySelectorAll = function (sel) {
   if (sel === '.pal') sel = '[data-i]';
   const ck = this.id + '|' + sel; if (this._cache && this._cache[ck]) return this._cache[ck]; this._cache = this._cache || {}; const __r = this._qa(sel); this._cache[ck] = __r; return __r; };
 El.prototype._qa = function (sel) {
+  if (sel === '.mq-o') {
+    const tags = (this._h.match(/<button[^>]*class="mq-o"[^>]*>/g) || []);
+    return tags.map(tag => { const e = new El('mqo'); const id = tag.match(/data-id="([^"]*)"/), k = tag.match(/data-k="([^"]*)"/); e.dataset.id = id ? id[1] : ''; e.dataset.k = k ? k[1] : ''; return e; });
+  }
+  if (sel === '.snav-ch') {
+    const tags = (this._h.match(/<button[^>]*class="snav-ch[^"]*"[^>]*>/g) || []);
+    return tags.map(tag => { const e = new El('sn'); const c = tag.match(/data-ch="([^"]*)"/); e.dataset.ch = c ? c[1] : ''; return e; });
+  }
   if (sel === '#opts .opt' || sel === '.opt') {
     const m = this._h.match(/<button class="opt[^"]*" data-opt="([A-F])"/g) || [];
     return m.map(s => { const L = s.match(/data-opt="([A-F])"/)[1]; const e = new El('opt'); e.dataset.opt = L; return e; });
@@ -59,7 +67,7 @@ El.prototype._qa = function (sel) {
 };
 El.prototype.querySelector = function () { return new El('q'); };
 
-const FIXED = ['app', 'modal', 'modalBox', 'toast', 'tabBody', 'saveState', 'bankSelect'];
+const FIXED = ['app', 'modal', 'modalBox', 'toast', 'tabBody', 'saveState', 'bankSelect', 'btnTheme'];
 function findTag(id) {
   for (const h of [els.app && els.app._h, els.modalBox && els.modalBox._h, els.tabBody && els.tabBody._h, els.bankSelect && els.bankSelect._h]) {
     if (!h) continue; const m = h.match(new RegExp('<[a-z]+[^>]*\\sid="' + id + '"[^>]*>')); if (m) return m[0];
@@ -68,6 +76,7 @@ function findTag(id) {
 }
 globalThis.document = {
   body: new El('body'),
+  documentElement: { dataset: {} },
   getElementById(id) {
     if (FIXED.includes(id)) { if (!els[id]) els[id] = new El(id); }
     else {
@@ -82,7 +91,7 @@ globalThis.document = {
     if (sel === '#opts .opt[data-opt="A"]') return new El('opt');
     return new El('q');
   },
-  querySelectorAll(sel) { if (sel === '.opt-row') { if (els.tabBody) return els.tabBody.querySelectorAll('.opt-row'); if (els.app) return els.app.querySelectorAll('.opt-row'); } if (sel === '#rndTopics input:checked' && els.modalBox) return els.modalBox.querySelectorAll(sel); const gm = sel.match(/^#(rndTopics|rndGroups|exGroups) input(:checked)?$/); if (gm && els.modalBox) { const h = els.modalBox._h || ''; const at = h.indexOf('id="' + gm[1] + '"'); if (at < 0) return []; const chunk = h.slice(at); const out = []; const re = /<input[^>]*value="([^"]+)"[^>]*>/g; let m2; while ((m2 = re.exec(chunk))) { if (gm[2] && !/checked/.test(m2[0])) continue; out.push({ value: m2[1] }); } return out; } return []; }, createElement() { return new El('tmp'); },
+  querySelectorAll(sel) { if (sel === '.opt-row') { if (els.tabBody) return els.tabBody.querySelectorAll('.opt-row'); if (els.app) return els.app.querySelectorAll('.opt-row'); } if (sel === '#rndTopics input:checked' && els.modalBox) return els.modalBox.querySelectorAll(sel); const gm = sel.match(/^#(rndTopics|rndGroups|exGroups) input(:checked)?$/); if (gm && els.modalBox) { const h = els.modalBox._h || ''; const at = h.indexOf('id="' + gm[1] + '"'); if (at < 0) return []; const chunk = h.slice(at); const out = []; const re = /<input[^>]*value="([^"]+)"[^>]*>/g; let m2; while ((m2 = re.exec(chunk))) { if (gm[2] && !/checked/.test(m2[0])) continue; out.push({ value: m2[1] }); } return out; } if (els.modalBox) { const r1 = els.modalBox.querySelectorAll(sel); if (r1.length) return r1; } if (els.app) return els.app.querySelectorAll(sel); return []; }, createElement() { return new El('tmp'); },
   addEventListener(t, f) { handlers['doc:' + t] = f; },
 };
 globalThis.window = { addEventListener(t, f) { handlers['win:' + t] = f; }, scrollTo() {}, QUIZ_BANKS: [] };
@@ -91,7 +100,7 @@ globalThis.confirm = () => true; globalThis.alert = () => {};
 globalThis.indexedDB = undefined;
 const URL = { createObjectURL: () => '', revokeObjectURL() {} }; globalThis.URL = URL; globalThis.Blob = class { };
 
-for (const f of ['bank-shigang.js', 'bank-python.js', 'bank-gongan.js']) new Function(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'))();
+for (const f of ['bank-shigang.js', 'bank-python.js', 'bank-gongan.js', 'study-gongan.js']) new Function(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'))();
 
 const results = [];
 function check(name, cond, extra) { results.push([cond ? 'PASS' : 'FAIL', name, cond ? '' : String(extra === undefined ? '' : extra)]); }
@@ -410,7 +419,36 @@ print("Hello")
   check('大题交卷后进入待自评', app().includes('待自评') && app().includes('data-self="ok"'), app().slice(0, 300));
   els.app.querySelectorAll('[data-self]')[0].click();
   check('大题自评答对计入总分', S().banks.gongan.exam.result.score === 6 && app().includes('自评答对'), JSON.stringify(S().banks.gongan.exam.result));
-  S().banks.gongan.exam = null; T().setBank('python'); T().save();
+  S().banks.gongan.exam = null;
+
+  // ===== 学习模式 =====
+  go('#/study');
+  check('学习模式渲染 8 个专题', app().includes('学习进度') && app().includes('0 / 8 专题') && app().includes('宪法与宪法制度'), app().slice(0, 160));
+  check('有讲义的专题渲染术语与导图', app().includes('宪法的最高法律效力') && app().includes('<svg') && app().includes('思维导图'), '');
+  var chBtns = els.app.querySelectorAll('.snav-ch');
+  chBtns[2].click();
+  check('切换专题后标题跟着变', app().includes('法律规则与法律原则') && app().includes('规则是'), app().slice(0, 160));
+  document.getElementById('btnMarkDone').click();
+  check('标记学完后进度与状态都更新', app().includes('1 / 8 专题') && !!S().banks.gongan.study.done['法律规则与法律原则'], JSON.stringify(S().banks.gongan.study));
+  var mq = els.app.querySelectorAll('.mq-o')[0]; var mqId = mq.dataset.id; mq.click();
+  var mqFt = document.getElementById('mqft-' + mqId);
+  check('本章自测点选项后给出判分与解析', !!mqFt && /正确答案/.test(mqFt.innerHTML) && /(答对|答错)/.test(mqFt.innerHTML), mqFt ? mqFt.innerHTML.slice(0, 80) : 'no ft');
+
+  // ===== 无讲义题库自动降级 =====
+  T().setBank('shigang'); T().save(); go('#/study');
+  check('没有讲义时降级为题目解析页', app().includes('这个专题还没有讲义') && app().includes('data/study/shigang.json') && app().includes('本章自测'), app().slice(0, 160));
+  T().setBank('gongan'); T().save();
+
+  // ===== 外观设置 =====
+  check('默认外观为浅色 + 靛蓝 + 标准字号', document.documentElement.dataset.theme === 'light' && document.documentElement.dataset.accent === 'indigo' && document.documentElement.dataset.fs === 'm', JSON.stringify(document.documentElement.dataset));
+  els.btnTheme.click();
+  check('外观弹窗包含四组选项', els.modalBox._h.includes('跟随系统') && els.modalBox._h.includes('强调色') && els.modalBox._h.includes('字号') && els.modalBox._h.includes('动效'), '');
+  els.modalBox.querySelectorAll('[data-tmode]').filter(b => b.dataset.tmode === 'dark')[0].click();
+  check('切深色后根属性与本地副本同步', document.documentElement.dataset.theme === 'dark' && JSON.parse(localStorage.getItem('quiz-hub-theme')).mode === 'dark', document.documentElement.dataset.theme);
+  els.modalBox.querySelectorAll('[data-taccent]').filter(b => b.dataset.taccent === 'plum')[0].click();
+  check('切强调色写入 state', document.documentElement.dataset.accent === 'plum' && S().ui.theme.accent === 'plum', JSON.stringify(S().ui.theme));
+
+  T().setBank('python'); T().save();
   // 11. 持久化：用同一存储重新启动
   const before = { wrong: Object.keys(S().banks.python.wrong).length, custom: S().banks.python.custom.length, ov: Object.keys(S().banks.python.overrides).length, fav: Object.keys(S().banks.shigang.fav).length };
   for (const k in els) delete els[k];
