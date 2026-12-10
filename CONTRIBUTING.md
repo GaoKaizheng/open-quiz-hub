@@ -31,7 +31,7 @@ node tests/flow-test.js          # 跑一遍页面流程测试
 
 ## 改一道题
 
-1. 在 `data/banks/` 里找到对应文件：`shigang.json`（史纲）、`python.json`（Python 作业题）。
+1. 在 `data/banks/` 里找到对应文件：`shigang.json`（史纲）、`python.json`（Python 作业题）、`gongan.json`（公安法制基础）。
 2. 每题占一行，按 `id` 定位，只改这一行里需要改的字段：
 
 ```diff

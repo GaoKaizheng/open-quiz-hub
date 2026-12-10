@@ -8,7 +8,9 @@ var KEY = 'quiz-hub-v2', MIRROR = 'quiz-hub-v2-mirror', LEGACY_KEY = 'xdst-quiz-
 var IDB_NAME = 'quiz-hub', IDB_STORE = 'kv', IDB_KEY = 'state';
 var LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 var WRONG_TARGET = 2;                      // 错题连续答对次数达到该值后自动移出
-var TYPE_NAMES = { single: '单选', multi: '多选', judge: '判断', blank: '填空', code: '代码' };
+var TYPE_NAMES = { single: '单选', multi: '多选', judge: '判断', blank: '填空', short: '简答', essay: '论述', case: '案例', code: '代码' };
+var ALL_TYPES = ['single', 'multi', 'judge', 'blank', 'short', 'essay', 'case', 'code'];
+var SUBJECTIVE_TYPES = ['short', 'essay', 'case'];      // 主观题：自己作答 + 对照参考答案自评
 var EXAM_TYPES = ['single', 'multi', 'judge'];   // 可自动判分、可进入模拟考试的题型
 var EXAM_SCORE = { single: 2, judge: 2, multi: 4 };
 
@@ -76,6 +78,7 @@ function typeName(t) { return TYPE_NAMES[t] || t; }
 function answerText(q) {
   if (q.type === 'judge') return q.answer === 'T' ? '正确' : '错误';
   if (q.type === 'blank') return q.answerText || (q.answer || []).join(' 或 ');
+  if (SUBJECTIVE_TYPES.indexOf(q.type) >= 0) return '见参考答案';
   if (q.type === 'code') return '见下方参考代码';
   return (q.answer || []).join(' ');
 }
@@ -184,7 +187,8 @@ function analysisHTML(q) {
   return '<div class="analysis"><div class="ana-title">解析' + (q.analysisAI ? '<span class="tag ai">AI 编写，可修改</span>' : '') + '</div><p>' + esc(q.analysis) + '</p></div>';
 }
 function answerPanelHTML(q) {
-  var h = '<div class="answer-box"><div class="ab-title">正确答案</div><div class="ab-main">' + esc(answerText(q)) + '</div></div>';
+  var subj = SUBJECTIVE_TYPES.indexOf(q.type) >= 0;
+  var h = '<div class="answer-box"><div class="ab-title">' + (subj ? '参考答案' : '正确答案') + '</div><div class="ab-main">' + esc(subj ? (q.answerText || '') : answerText(q)) + '</div></div>';
   if (q.type === 'code' && q.refCode) h += '<div class="ab-title" style="font-size:13px;color:var(--muted);margin:8px 0 4px">参考代码</div><pre class="codeblock">' + esc(q.refCode) + '</pre>';
   return h + analysisHTML(q);
 }
@@ -226,7 +230,7 @@ function home() {
     topics().map(function (t) {
       var list = qs.filter(function (q) { return q.topic === t.name; }); if (!list.length) return '';
       var p = topicProgress(list);
-      var counts = ['single', 'multi', 'judge', 'blank', 'code'].filter(function (k) { return list.some(function (q) { return q.type === k; }); })
+      var counts = ALL_TYPES.filter(function (k) { return list.some(function (q) { return q.type === k; }); })
         .map(function (k) { return typeName(k) + ' ' + list.filter(function (q) { return q.type === k; }).length; }).join(' · ');
       return '<div class="card tcard" data-topic="' + esc(t.name) + '"><h3>' + esc(t.name) + '</h3><div class="desc">' + esc(t.title || '') + '</div>' +
         '<div class="tmeta"><div class="muted small">' + counts + '<br>已做 ' + p.done + '/' + p.total + (p.rate != null ? ' · 正确率 ' + p.rate + '%' : '') + '</div><div class="progress"><i style="width:' + (p.total ? p.done / p.total * 100 : 0) + '%"></i></div></div></div>';
@@ -261,7 +265,7 @@ function topicPage(name) {
   var b = curBank(); if (!b) { app.innerHTML = noBank(); return; }
   var qs = questions().filter(function (q) { return q.topic === name; });
   if (!qs.length) { app.innerHTML = emptyCard('该专题下没有题目', '<a class="btn" href="#/home">返回首页</a>'); return; }
-  var types = ['single', 'multi', 'judge', 'blank', 'code'].filter(function (k) { return qs.some(function (q) { return q.type === k; }); });
+  var types = ALL_TYPES.filter(function (k) { return qs.some(function (q) { return q.type === k; }); });
   app.innerHTML = '<div class="row between"><h2 class="sec" style="margin:0">' + esc(name) + '</h2><a class="btn small" href="#/home">返回首页</a></div>' +
     (topicTitle(name) ? '<div class="muted small" style="margin-top:2px">' + esc(topicTitle(name)) + '</div>' : '') +
     '<section class="card" style="margin-top:14px">' +
@@ -302,6 +306,15 @@ function practice() {
       ? '<div class="answer-box"><div class="ab-title">你的答案</div><div class="ab-main">' + esc(r.text || '（未填写）') + '</div></div><div id="resultBox">' + resultHTML(r.correct, r.self ? '（自评）' : '') + '</div>'
       : '<input class="blank-input" id="blankInput" placeholder="在此填写答案，回车或点击提交" autocomplete="off"><div id="resultBox"></div>');
     if (!locked) foot += '<button class="btn primary" id="btnBlankSubmit">提交</button>';
+  } else if (SUBJECTIVE_TYPES.indexOf(q.type) >= 0) {
+    var sdraft = st.drafts[q.id] || '';
+    body = stemHTML(q) +
+      (locked ? '' : '<div class="muted small" style="margin:0 0 6px">先自己写下要点，再对照参考答案自评（作答只保存在本机）</div>' +
+        '<textarea class="plain essay-editor" id="essayArea" placeholder="写下你的答案要点…">' + esc(sdraft) + '</textarea>') +
+      '<div id="essayResult">' + (locked ? resultHTML(r.correct, '（自评）') +
+        (r.text ? '<div class="answer-box"><div class="ab-title">你的作答</div><div class="ab-main">' + esc(r.text) + '</div></div>' : '') +
+        answerPanelHTML(q) : '') + '</div>';
+    if (!locked) foot += '<button class="btn" id="btnReveal">查看参考答案</button>';
   } else {
     var draft = st.drafts[q.id] || '';
     body = '<div class="stem">' + esc(q.title || q.stem) + '</div>' +
@@ -328,8 +341,9 @@ function practice() {
     inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('btnBlankSubmit').click(); } });
     document.getElementById('btnBlankSubmit').onclick = function () { submitBlank(q, inp.value); };
   }
-  if (q.type !== 'code' && locked) { document.getElementById('resultBox').insertAdjacentHTML('afterend', answerPanelHTML(q)); }
+  if (q.type !== 'code' && SUBJECTIVE_TYPES.indexOf(q.type) < 0 && locked) { document.getElementById('resultBox').insertAdjacentHTML('afterend', answerPanelHTML(q)); }
   if (q.type === 'code') setupCode(q, locked, r);
+  if (SUBJECTIVE_TYPES.indexOf(q.type) >= 0) setupEssay(q, locked, r);
 }
 function pickOption(L) {
   var s = curState().session, q = byId(s.ids[s.i]);
@@ -378,6 +392,24 @@ function setupCode(q, locked, r) {
     document.getElementById('btnCodeOk').onclick = function () { st.session.results[q.id] = { correct: true, self: true }; recordResult(q, true); practice(); };
     document.getElementById('btnCodeBad').onclick = function () { st.session.results[q.id] = { correct: false, self: true }; recordResult(q, false); practice(); };
     target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
+}
+function setupEssay(q, locked, r) {
+  var st = curState();
+  var area = document.getElementById('essayArea');
+  var answer = function () { return area ? area.value : ((st.session.results[q.id] || {}).text || ''); };
+  if (area) {
+    area.addEventListener('input', function () { st.drafts[q.id] = area.value; clearTimeout(setupEssay._t); setupEssay._t = setTimeout(save, 500); });
+  }
+  if (locked) return;
+  var reveal = document.getElementById('btnReveal');
+  if (!reveal) return;
+  reveal.onclick = function () {
+    document.getElementById('essayResult').innerHTML = '<div class="result info"><b>请对照参考答案自评</b></div>' + answerPanelHTML(q) +
+      '<div class="row"><button class="btn primary" id="btnEssayOk">已掌握</button><button class="btn danger" id="btnEssayBad">需重练</button></div>';
+    reveal.disabled = true;
+    document.getElementById('btnEssayOk').onclick = function () { st.session.results[q.id] = { text: answer(), correct: true, self: true }; recordResult(q, true); practice(); };
+    document.getElementById('btnEssayBad').onclick = function () { st.session.results[q.id] = { text: answer(), correct: false, self: true }; recordResult(q, false); practice(); };
   };
 }
 function practiceSummary() {
@@ -535,7 +567,7 @@ function renderList(body) {
   var qs = questions().filter(function (q) { return (!listFilter.topic || q.topic === listFilter.topic) && (!listFilter.type || q.type === listFilter.type) && (!listFilter.q || q.stem.indexOf(listFilter.q) >= 0 || (q.title || '').indexOf(listFilter.q) >= 0); });
   var st = curState(), deletedIds = Object.keys(st.deleted).filter(function (id) { return byId(id); });
   body.innerHTML = '<div class="card" style="padding:14px"><div class="row"><select id="fTopic" style="width:auto"><option value="">全部专题</option>' + topics().map(function (t) { return '<option ' + (t.name === listFilter.topic ? 'selected' : '') + '>' + esc(t.name) + '</option>'; }).join('') + '</select>' +
-    '<select id="fType" style="width:auto"><option value="">全部题型</option>' + ['single', 'multi', 'judge', 'blank', 'code'].map(function (t) { return '<option value="' + t + '" ' + (listFilter.type === t ? 'selected' : '') + '>' + typeName(t) + '题</option>'; }).join('') + '</select>' +
+    '<select id="fType" style="width:auto"><option value="">全部题型</option>' + ALL_TYPES.map(function (t) { return '<option value="' + t + '" ' + (listFilter.type === t ? 'selected' : '') + '>' + typeName(t) + '题</option>'; }).join('') + '</select>' +
     '<input type="text" id="fQ" placeholder="搜索题干关键字" value="' + esc(listFilter.q) + '" style="flex:1;min-width:150px"><span class="muted small">' + qs.length + ' 题</span></div></div>' +
     '<div class="card tbl-wrap" style="margin-top:12px;padding:0"><table class="tbl"><thead><tr><th>专题</th><th>题型</th><th>题干</th><th>答案</th><th style="white-space:nowrap">操作</th></tr></thead><tbody>' +
     (qs.map(function (q) { var s = q.title || q.stem; return '<tr><td style="white-space:nowrap">' + esc(q.topic) + '</td><td>' + typeName(q.type) + '</td><td class="stem-cell">' + esc(s.length > 60 ? s.slice(0, 60) + '…' : s) + '</td><td>' + esc((q.type === 'blank' ? q.answerText : answerText(q)).slice(0, 20)) + '</td><td style="white-space:nowrap"><button class="btn small" data-edit="' + q.id + '">编辑</button> <button class="btn small danger" data-del="' + q.id + '">删除</button></td></tr>'; }).join('') || '<tr><td colspan="5" class="muted">没有符合条件的题目</td></tr>') + '</tbody></table></div>' +
@@ -570,12 +602,13 @@ function renderEdit(body) {
   body.innerHTML = '<section class="card"><h3 style="margin-top:0">' + (q ? '编辑题目' : '新增题目') + '</h3>' +
     '<div class="row" style="margin-bottom:12px"><label class="fld" style="margin:0"><span>所属专题</span><select id="eTopic" style="width:auto">' + tps.map(function (t) { return '<option ' + (t.name === d.topic ? 'selected' : '') + '>' + esc(t.name) + '</option>'; }).join('') + '</select></label>' +
     '<label class="fld" style="margin:0;flex:1;min-width:160px"><span>或输入新专题名称</span><input type="text" id="eNewTopic" value="' + esc(d.newTopic) + '" placeholder="留空则使用左侧专题"></label>' +
-    '<label class="fld" style="margin:0"><span>题型</span><select id="eType" style="width:auto">' + ['single', 'multi', 'judge', 'blank', 'code'].map(function (t) { return '<option value="' + t + '" ' + (d.type === t ? 'selected' : '') + '>' + typeName(t) + '题</option>'; }).join('') + '</select></label></div>' +
+    '<label class="fld" style="margin:0"><span>题型</span><select id="eType" style="width:auto">' + ALL_TYPES.map(function (t) { return '<option value="' + t + '" ' + (d.type === t ? 'selected' : '') + '>' + typeName(t) + '题</option>'; }).join('') + '</select></label></div>' +
     (d.type === 'code' ? '<label class="fld"><span>题目名称</span><input type="text" id="eTitle" value="' + esc(d.title) + '"></label><label class="fld"><span>题目描述（每行一条，可写成“标签：内容”，如“样例输入：1994”）</span><textarea id="eDesc" class="plain">' + esc(d.desc) + '</textarea></label>' : '<label class="fld"><span>题干</span><textarea id="eStem" placeholder="例如：中国近现代史的时限是（　　）。">' + esc(d.stem) + '</textarea></label>') +
     '<label class="fld"><span>题干中的代码（可选，显示在题干下方）</span><textarea id="eCode" class="code" placeholder="留空则不显示">' + esc(d.code) + '</textarea></label>' +
     (needOptions ? '<div class="fld"><span>选项（勾选正确答案）</span><div id="optRows">' + d.options.map(function (o, i) { return '<div class="opt-row"><input type="checkbox" value="' + LETTERS[i] + '" ' + (d.answer.indexOf(LETTERS[i]) >= 0 ? 'checked' : '') + ' title="正确答案"><span class="ol" style="margin:0">' + LETTERS[i] + '</span><input type="text" value="' + esc(o) + '" placeholder="选项 ' + LETTERS[i] + '" style="flex:1">' + (d.options.length > 2 ? '<button class="btn small ghost" data-rmopt="' + i + '">×</button>' : '') + '</div>'; }).join('') + '</div><button class="btn small" id="btnAddOpt" ' + (d.options.length >= 6 ? 'disabled' : '') + '>添加选项</button></div>' : '') +
     (d.type === 'judge' ? '<label class="fld"><span>正确答案</span><select id="eJudge" style="width:auto"><option value="T" ' + (d.judge === 'T' ? 'selected' : '') + '>正确</option><option value="F" ' + (d.judge === 'F' ? 'selected' : '') + '>错误</option></select></label>' : '') +
     (d.type === 'blank' ? '<label class="fld"><span>参考答案（多种写法用“ 或 ”分隔，如：.py 或 py）</span><input type="text" id="eAnswerText" value="' + esc(d.answerText) + '"></label>' : '') +
+    (SUBJECTIVE_TYPES.indexOf(d.type) >= 0 ? '<label class="fld"><span>参考答案（要点即可，可多行；答题后在自己的作答下方展示）</span><textarea id="eAnswerText" class="plain" style="min-height:120px">' + esc(d.answerText) + '</textarea></label>' : '') +
     (d.type === 'code' ? '<label class="fld"><span>参考代码</span><textarea id="eRefCode" class="code" style="min-height:160px">' + esc(d.refCode) + '</textarea></label><label class="fld"><span>分值（可选）</span><input type="text" id="eScore" value="' + esc(d.score) + '" style="width:120px"></label>' : '') +
     '<label class="fld"><span>解析（答题后显示）</span><textarea id="eAnalysis" class="plain" placeholder="填写答案说明、知识点或记忆提示">' + esc(d.analysis) + '</textarea><label class="chk small" style="margin-top:6px"><input type="checkbox" id="eAI" ' + (d.analysisAI ? 'checked' : '') + '> 标记为 AI 编写</label></label>' +
     '<div class="row"><button class="btn primary" id="btnSave">保存题目</button>' + (q ? '<button class="btn" id="btnResetEdit">还原为原始题目</button>' : '') + '<button class="btn" id="btnCancelEdit">取消</button></div></section>';
@@ -596,6 +629,7 @@ function renderEdit(body) {
       nq.stem = f.stem; nq.code = f.code; nq.answerText = f.answerText;
       if (f.type === 'judge') nq.answer = f.judge;
       else if (f.type === 'blank') { var a = f.answerText.trim(); if (!a) return toast('请填写参考答案'); nq.answer = /；/.test(a) ? [a] : a.split(/\s+或\s+/).map(function (x) { return x.trim(); }).filter(Boolean); }
+      else if (SUBJECTIVE_TYPES.indexOf(f.type) >= 0) { var sa = f.answerText.trim(); if (!sa) return toast('请填写参考答案'); nq.answerText = sa; nq.answer = []; }
       else { var opts = f.options.filter(Boolean); if (opts.length < 2) return toast('至少填写两个选项'); if (f.options.some(function (o, i) { return !o && i < f.options.length - 1; })) return toast('选项中间不能留空'); if (!f.answer.length) return toast('请勾选正确答案'); if (f.type === 'single' && f.answer.length > 1) return toast('单选题只能有一个正确答案'); nq.options = opts; nq.answer = f.answer.filter(function (L) { return LETTERS.indexOf(L) < opts.length; }).sort(); nq.answerText = nq.answer.join(' '); }
     }
     var st = curState();
@@ -611,7 +645,7 @@ function renderImport(body) {
     '<pre class="example"># 专题十四              ← 可选：设置后续题目的专题\n一、单选题              ← 可选：切换后续题型（单选题/多选题/判断题/填空题/代码题）\n\n1.测试单选题（ B ）。\nA.选项一\nB.选项二\nC.选项三\nD.选项四\n\n2.测试多选题（ A,C ）。\nA.选项一\nB.选项二\nC.选项三\nD.选项四\n\n判断题\n1.Python 是解释型语言。\n答案：正确\n解析：Python 由解释器逐行执行。\n\n填空题\n1.表达式 3 and 5 的值为____。\n答案：5\n\n代码题\n1.求两数之和\n描述：输入两个整数，输出它们的和\n参考代码：\na, b = map(int, input().split())\nprint(a + b)</pre>' +
     '<div class="row" style="margin:12px 0"><label class="small">导入到 <select id="impTarget" style="width:auto"><option value="current">当前题库</option><option value="new">新建题库</option></select></label><label class="small">新题库名称 <input type="text" id="impBankName" placeholder="选择“新建题库”时填写" style="width:auto"></label>' +
     '<label class="small">默认专题 <select id="impTopic" style="width:auto">' + tps.map(function (t) { return '<option>' + esc(t.name) + '</option>'; }).join('') + '</select></label><label class="small">或新专题 <input type="text" id="impNewTopic" placeholder="留空则用左侧" style="width:auto"></label>' +
-    '<label class="small">默认题型 <select id="impType" style="width:auto">' + ['single', 'multi', 'judge', 'blank', 'code'].map(function (t) { return '<option value="' + t + '">' + typeName(t) + '</option>'; }).join('') + '</select></label></div>' +
+    '<label class="small">默认题型 <select id="impType" style="width:auto">' + ALL_TYPES.map(function (t) { return '<option value="' + t + '">' + typeName(t) + '</option>'; }).join('') + '</select></label></div>' +
     '<textarea id="impText" placeholder="在此粘贴题目文本……" style="min-height:220px"></textarea>' +
     '<div class="row" style="margin-top:12px"><button class="btn" id="btnPreview">预览解析结果</button><button class="btn primary" id="btnImport" disabled>导入</button><span class="muted small" id="impInfo"></span></div><div id="impPreview" style="margin-top:12px"></div></section>';
   importParsed = null;
@@ -707,6 +741,7 @@ function finishQ(cur, out, errors) {
   q.code = cur.blocks.filter(function (b) { return b.type === 'code'; }).map(function (b) { return b.text; }).join('\n').trim();
   if (cur.type === 'judge') { var a = (cur.answer || '').trim(); q.answer = /^正确|^对|^T|^√/.test(a) ? 'T' : (/^错误|^错|^F|^×/.test(a) ? 'F' : ''); if (!q.answer) errors.push('第 ' + cur.num + ' 题：判断题答案应为“正确”或“错误”'); }
   else if (cur.type === 'blank') { q.answerText = (cur.answer || '').trim(); q.answer = altAnswers(q.answerText); if (!q.answer.length) errors.push('第 ' + cur.num + ' 题：未识别到答案'); }
+  else if (SUBJECTIVE_TYPES.indexOf(cur.type) >= 0) { q.answerText = (cur.answer || '').trim(); q.answer = []; if (!q.answerText) errors.push('第 ' + cur.num + ' 题：未识别到参考答案'); }
   else {
     q.options = cur.options || [];
     var ans = (cur.answer || '').trim();
@@ -726,8 +761,8 @@ function parsePlain(lines, defaultTopic, defaultType) {
   lines.forEach(function (ln) {
     if (/^#?专题/.test(ln) && !/^\d/.test(ln) && !/^#+\s*(单选|多选|判断|填空|代码)/.test(ln)) { flush(); topic = ln.replace(/^#\s*/, '').replace(/\s+/g, ' ').slice(0, 40); return; }
     if (/^#+\s*[^#]/.test(ln) && !/^###\s/.test(ln)) { flush(); topic = ln.replace(/^#+\s*/, '').replace(/\s+/g, ' ').slice(0, 40); return; }
-    var sec = ln.match(/^(?:[一二三四五六七八九十\d]*[、.．]\s*)?(单选题|多选题|判断题|填空题|代码题|程序题)\s*[：:]?$/);
-    if (sec) { flush(); type = { '单选题': 'single', '多选题': 'multi', '判断题': 'judge', '填空题': 'blank', '代码题': 'code', '程序题': 'code' }[sec[1]]; return; }
+    var sec = ln.match(/^(?:[一二三四五六七八九十\d]*[、.．]\s*)?(单选题|多选题|判断题|填空题|简答题|论述题|案例题|案例分析题|代码题|程序题)\s*[：:]?$/);
+    if (sec) { flush(); type = { '单选题': 'single', '多选题': 'multi', '判断题': 'judge', '填空题': 'blank', '简答题': 'short', '论述题': 'essay', '案例题': 'case', '案例分析题': 'case', '代码题': 'code', '程序题': 'code' }[sec[1]]; return; }
     var m = ln.match(/^(\d{1,2})\s*[.．、]\s*(.+)$/);
     // 代码块中遇到“题号. 题干”形式且不像代码的行，视为下一题的开始
     if (m && (!expectCode || !/[=(]|[\[\]:]/.test(m[2]))) { flush(); cur = { num: +m[1], head: m[2], lines: [], blocks: [], options: null, answer: '', analysis: '', desc: [], refCode: '', score: '', topic: topic, type: type }; return; }
@@ -754,11 +789,11 @@ function parseMarkdown(lines, defaultTopic, defaultType) {
   while (i < lines.length) {
     var ln = lines[i];
     if (/^#\s+/.test(ln) && !/^##/.test(ln)) { flush(); var t = ln.replace(/^#\s+/, ''); var tm = t.match(/^(作业|专题).+?[：:]\s*(.*)$/); topic = tm ? t.split(/[：:]/)[0].trim() : t.slice(0, 40); i++; continue; }
-    if (/^##\s+/.test(ln)) { flush(); var s = ln.replace(/^##\s+/, ''); type = /多选/.test(s) ? 'multi' : /判断/.test(s) ? 'judge' : /填空/.test(s) ? 'blank' : /代码|程序/.test(s) ? 'code' : 'single'; i++; continue; }
-    var h = ln.match(/^###\s*(单选题|多选题|判断题|填空题|代码题|程序题)\s*(\d+)\s*[.．]\s*(.*)$/);
+    if (/^##\s+/.test(ln)) { flush(); var s = ln.replace(/^##\s+/, ''); type = /多选/.test(s) ? 'multi' : /判断/.test(s) ? 'judge' : /填空/.test(s) ? 'blank' : /简答|论述|案例|分析/.test(s) ? 'short' : /代码|程序/.test(s) ? 'code' : 'single'; i++; continue; }
+    var h = ln.match(/^###\s*(单选题|多选题|判断题|填空题|简答题|论述题|案例题|案例分析题|代码题|程序题)\s*(\d+)\s*[.．]\s*(.*)$/);
     if (h) {
       flush();
-      cur = { num: +h[2], head: h[3], blocks: [], options: null, answer: '', analysis: '', desc: [], refCode: '', score: '', topic: topic, type: { '单选题': 'single', '多选题': 'multi', '判断题': 'judge', '填空题': 'blank', '代码题': 'code', '程序题': 'code' }[h[1]] };
+      cur = { num: +h[2], head: h[3], blocks: [], options: null, answer: '', analysis: '', desc: [], refCode: '', score: '', topic: topic, type: { '单选题': 'single', '多选题': 'multi', '判断题': 'judge', '填空题': 'blank', '简答题': 'short', '论述题': 'essay', '案例题': 'case', '案例分析题': 'case', '代码题': 'code', '程序题': 'code' }[h[1]] };
       var sm = cur.head.match(/（分值[：:]([\d.]+)）\s*$/); if (sm) { cur.score = sm[1]; cur.head = cur.head.slice(0, sm.index).trim(); }
       i++;
       while (i < lines.length) {

@@ -8,7 +8,8 @@ const DATA = path.join(ROOT, 'data', 'banks');
 const OUT = path.join(ROOT, 'js');
 const CHECK_ONLY = process.argv.includes('--check');
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
-const TYPES = ['single', 'multi', 'judge', 'blank', 'code'];
+const TYPES = ['single', 'multi', 'judge', 'blank', 'short', 'essay', 'case', 'code'];
+const SUBJECTIVE = ['short', 'essay', 'case'];   // 主观题：参考答案写在 answerText
 
 const index = JSON.parse(fs.readFileSync(path.join(DATA, 'index.json'), 'utf8'));
 let totalErr = 0;
