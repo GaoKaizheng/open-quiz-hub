@@ -1,0 +1,13 @@
+# 统一换行：仓库里一律用 LF，Windows 检出时也不做 CRLF 转换
+# 这样任何人的改动都只显示真实差异，不会出现“整文件被重写”的假 diff
+* text=auto eol=lf
+
+# 二进制文件不做换行转换
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.zip binary
+*.docx binary
+*.pdf binary
