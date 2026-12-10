@@ -14,11 +14,11 @@ globalThis.localStorage = { getItem: k => (k in store ? store[k] : null), setIte
 const els = {}, values = {}, handlers = {};
 function El(id) { this.id = id; this.innerHTML = ''; this.textContent = ''; this.dataset = {}; this.style = {}; this._d = false; this._explicit = false; this.checked = false; this.value = undefined; this._h = ''; this.classList = { add() {}, remove() {}, toggle() {} }; }
 Object.defineProperty(El.prototype, 'disabled', { get() { return this._d; }, set(v) { this._d = v; this._explicit = true; } });
-Object.defineProperty(El.prototype, 'innerHTML', { get() { return this._h; }, set(v) { this._h = v; this._cache = {}; if (this.id === 'resultBox' || this.id === 'codeResult' || this.id === 'impPreview') { els.app._h = (els.app._h || '') + v; } if (this.id === 'app' || this.id === 'tabBody' || this.id === 'modalBox') for (const k in els) { if (k !== 'app' && k !== 'tabBody' && k !== 'modalBox') els[k]._explicit = false; } } });
+Object.defineProperty(El.prototype, 'innerHTML', { get() { return this._h; }, set(v) { this._h = v; this._cache = {}; if (this.id === 'resultBox' || this.id === 'codeResult' || this.id === 'essayResult' || this.id === 'impPreview') { els.app._h = (els.app._h || '') + v; } if (this.id === 'app' || this.id === 'tabBody' || this.id === 'modalBox') for (const k in els) { if (k !== 'app' && k !== 'tabBody' && k !== 'modalBox') els[k]._explicit = false; } } });
 El.prototype.addEventListener = function () {};
 El.prototype.click = function () { if (this.onclick) this.onclick({ target: this }); };
 El.prototype.scrollIntoView = function () {}; El.prototype.focus = function () {}; El.prototype.remove = function () {}; El.prototype.select = function () {};
-El.prototype.insertAdjacentHTML = function (pos, html) { this._h += html; if (this.id === 'resultBox' || this.id === 'codeResult') els.app._h += html; };
+El.prototype.insertAdjacentHTML = function (pos, html) { this._h += html; if (this.id === 'resultBox' || this.id === 'codeResult' || this.id === 'essayResult') els.app._h += html; };
 El.prototype.querySelectorAll = function (sel) {
   if (sel === '.tab') sel = '[data-tab]';
   if (sel === '.pal') sel = '[data-i]';
@@ -86,7 +86,7 @@ globalThis.confirm = () => true; globalThis.alert = () => {};
 globalThis.indexedDB = undefined;
 const URL = { createObjectURL: () => '', revokeObjectURL() {} }; globalThis.URL = URL; globalThis.Blob = class { };
 
-for (const f of ['bank-shigang.js', 'bank-python.js']) new Function(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'))();
+for (const f of ['bank-shigang.js', 'bank-python.js', 'bank-gongan.js']) new Function(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'))();
 
 const results = [];
 function check(name, cond, extra) { results.push([cond ? 'PASS' : 'FAIL', name, cond ? '' : String(extra === undefined ? '' : extra)]); }
@@ -107,7 +107,7 @@ function setSession(ids, mode) { const st = T().bankState(S().current); st.sessi
   check('启动后状态已建立', !!S() && S().v === 2);
   check('首页渲染题库名与 180 题', app().includes('中国近现代史纲要') && app().includes('共 180 题'), app().slice(0, 200));
   check('首页渲染 12 个专题卡片', (app().match(/class="card tcard"/g) || []).length === 12);
-  check('题库下拉包含两个题库', (els.bankSelect._h.match(/<option/g) || []).length === 2);
+  check('题库下拉包含三个题库', (els.bankSelect._h.match(/<option/g) || []).length === 3);
   check('顶栏显示保存状态', els.saveState._h.includes('数据已保存在本机'), els.saveState._h);
   check('localStorage 写入主存储与镜像', !!store['quiz-hub-v2'] && !!store['quiz-hub-v2-mirror']);
   check('无做题记录时显示备份提示', app().includes('还没有这个题库的做题记录'));
@@ -357,7 +357,7 @@ print("Hello")
   // 新建题库
   go('#/manage'); els.app.querySelectorAll('[data-tab]').find(t => t.dataset.tab === 'banks').click();
   values.newBankName = '测试题库'; els.btnNewBank.onclick();
-  check('新建空题库并切换', S().userBanks.length === 1 && S().current === S().userBanks[0].id && (els.bankSelect._h.match(/<option/g) || []).length === 3);
+  check('新建空题库并切换', S().userBanks.length === 1 && S().current === S().userBanks[0].id && (els.bankSelect._h.match(/<option/g) || []).length === 4);
   go('#/home');
   check('空题库首页提示', app().includes('当前没有题库') || app().includes('共 0 题'), app().slice(0, 120));
   go('#/manage'); els.app.querySelectorAll('[data-tab]').find(t => t.dataset.tab === 'banks').click();
@@ -365,6 +365,21 @@ print("Hello")
   check('删除题库', S().userBanks.length === 0 && S().current === 'shigang');
   T().setBank('python'); T().save();
 
+  // 10.5 公安法制基础题库（从网页应用抓取后并入）
+  T().setBank('gongan'); go('#/home');
+  check('首页为公安法制基础题库', app().includes('公安法制基础') && app().includes('共 142 题'), app().slice(0, 160));
+  const ga = T().questions();
+  check('公安题库含六种题型', ['judge', 'single', 'multi', 'short', 'essay', 'case'].every(t => ga.some(q => q.type === t)), JSON.stringify(ga.map(q => q.type).join(',')));
+  setSession(['GA-Q01']); go('#/practice');
+  check('主观题显示作答框和查看参考答案', app().includes('id="essayArea"') && app().includes('查看参考答案'), app().slice(0, 200));
+  els.btnReveal.click();
+  check('主观题对照参考答案与自评按钮', app().includes('参考答案') && app().includes('id="btnEssayOk"'), app().slice(0, 400));
+  els.btnEssayOk.click();
+  check('主观题自评已掌握计入统计', S().banks.gongan.stats['GA-Q01'] && S().banks.gongan.stats['GA-Q01'].c === 1, JSON.stringify(S().banks.gongan.stats['GA-Q01']));
+  check('主观题作答后同屏显示参考答案', app().includes('class="answer-box"') && app().includes('宪法是公民权利的保障书'), app().slice(0, 300));
+  setSession(['GA-C01']); go('#/practice');
+  check('案例题渲染案情与设问', app().includes('帕尔默') && app().includes('（3）'), app().slice(0, 300));
+  S().banks.gongan.session = null; T().setBank('python'); T().save();
   // 11. 持久化：用同一存储重新启动
   const before = { wrong: Object.keys(S().banks.python.wrong).length, custom: S().banks.python.custom.length, ov: Object.keys(S().banks.python.overrides).length, fav: Object.keys(S().banks.shigang.fav).length };
   for (const k in els) delete els[k];
