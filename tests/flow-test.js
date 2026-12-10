@@ -31,6 +31,11 @@ El.prototype._qa = function (sel) {
   if (sel === '#rndTopics input:checked') return (this._h.match(/value="[^"]+" checked/g) || []).map(s => ({ value: s.slice(7, -9) }));
   const dm = sel.match(/^\[data-([\w-]+)\]$/);
   if (dm) {
+    if (dm[1] === 'self') {
+      const html0 = (els.app._h || '') + '\n' + ((els.tabBody && els.tabBody._h) || '') + '\n' + ((els.modalBox && els.modalBox._h) || '');
+      const tags = html0.match(/<button[^>]*data-self="[^"]*"[^>]*>/g) || [];
+      return tags.map(tag => { const e = new El('btn'); const ar = /data-([\w-]+)="([^"]*)"/g; let y; while ((y = ar.exec(tag))) e.dataset[y[1]] = y[2]; return e; });
+    }
     const re = new RegExp('<button[^>]*data-' + dm[1] + '="([^"]*)"', 'g'); const out = []; let x;
     const html = (els.app._h || '') + '\n' + ((els.tabBody && els.tabBody._h) || '') + '\n' + ((els.modalBox && els.modalBox._h) || '');
     while ((x = re.exec(html))) { const e = new El('btn'); e.dataset[dm[1]] = x[1]; out.push(e); }
@@ -77,7 +82,7 @@ globalThis.document = {
     if (sel === '#opts .opt[data-opt="A"]') return new El('opt');
     return new El('q');
   },
-  querySelectorAll(sel) { if (sel === '.opt-row') { if (els.tabBody) return els.tabBody.querySelectorAll('.opt-row'); if (els.app) return els.app.querySelectorAll('.opt-row'); } if (sel === '#rndTopics input:checked' && els.modalBox) return els.modalBox.querySelectorAll(sel); return []; }, createElement() { return new El('tmp'); },
+  querySelectorAll(sel) { if (sel === '.opt-row') { if (els.tabBody) return els.tabBody.querySelectorAll('.opt-row'); if (els.app) return els.app.querySelectorAll('.opt-row'); } if (sel === '#rndTopics input:checked' && els.modalBox) return els.modalBox.querySelectorAll(sel); const gm = sel.match(/^#(rndTopics|rndGroups|exGroups) input(:checked)?$/); if (gm && els.modalBox) { const h = els.modalBox._h || ''; const at = h.indexOf('id="' + gm[1] + '"'); if (at < 0) return []; const chunk = h.slice(at); const out = []; const re = /<input[^>]*value="([^"]+)"[^>]*>/g; let m2; while ((m2 = re.exec(chunk))) { if (gm[2] && !/checked/.test(m2[0])) continue; out.push({ value: m2[1] }); } return out; } return []; }, createElement() { return new El('tmp'); },
   addEventListener(t, f) { handlers['doc:' + t] = f; },
 };
 globalThis.window = { addEventListener(t, f) { handlers['win:' + t] = f; }, scrollTo() {}, QUIZ_BANKS: [] };
@@ -115,7 +120,9 @@ function setSession(ids, mode) { const st = T().bankState(S().current); st.sessi
     // 2. 随机练习（首页按钮不能把点击事件当题型）
   els.btnRandom.click();
   check('首页随机练习弹出设置', els.modalBox._h.includes('随机练习') && els.modalBox._h.includes('题量'), els.modalBox._h.slice(0, 120));
-  check('随机练习默认包含全部专题', (els.modalBox._h.match(/type="checkbox"/g) || []).length === 12, (els.modalBox._h.match(/type="checkbox"/g) || []).length);
+  const rndTopicsChunk = els.modalBox._h.slice(els.modalBox._h.indexOf('id="rndTopics"'));
+  check('随机练习默认包含全部专题', (rndTopicsChunk.match(/type="checkbox"/g) || []).length === 12, (rndTopicsChunk.match(/type="checkbox"/g) || []).length);
+  check('随机练习可按题型组筛选', els.modalBox._h.includes('id="rndGroups"') && els.modalBox._h.includes('单选题') && els.modalBox._h.includes('不定项选择题'), els.modalBox._h.slice(0, 200));
   check('随机练习题量下拉显示 180 题', els.modalBox._h.includes('全部（180 题）'), els.modalBox._h.match(/全部（[^）]*）/));
   values.rndCount = '10'; els.mOk.click();
   check('随机练习开始 10 题', !!S().banks.shigang.session && S().banks.shigang.session.ids.length === 10, JSON.stringify(S().banks.shigang.session && S().banks.shigang.session.ids.length));
@@ -379,7 +386,31 @@ print("Hello")
   check('主观题作答后同屏显示参考答案', app().includes('class="answer-box"') && app().includes('宪法是公民权利的保障书'), app().slice(0, 300));
   setSession(['GA-C01']); go('#/practice');
   check('案例题渲染案情与设问', app().includes('帕尔默') && app().includes('（3）'), app().slice(0, 300));
-  S().banks.gongan.session = null; T().setBank('python'); T().save();
+  S().banks.gongan.session = null;
+
+  // 题型组筛选：随机练习只选大题类
+  go('#/home'); els.btnRandom.click();
+  check('公安题库随机练习出现四组题型', ['单选题', '不定项选择题', '判断题', '大题类'].every(n => els.modalBox._h.includes(n)), els.modalBox._h.slice(0, 300));
+  els.modalBox._h = els.modalBox._h.replace('value="single" checked', 'value="single"').replace('value="multi" checked', 'value="multi"').replace('value="judge" checked', 'value="judge"');
+  values.rndCount = '0'; els.mOk.click();
+  var sids = S().banks.gongan.session.ids;
+  check('只选大题类时全部为主观题', sids.length === 35 && sids.every(id => ['blank', 'short', 'essay', 'case', 'code'].indexOf(T().byId(id).type) >= 0), sids.length);
+  S().banks.gongan.session = null;
+
+  // 考试按题型组抽题，大题交卷后自评计分
+  go('#/home'); els.btnExam.click();
+  check('考试设置出现题型组与大题入口', els.modalBox._h.includes('id="exGroups"') && els.modalBox._h.includes('大题类') && els.modalBox._h.includes('ex_short'), els.modalBox._h.slice(0, 300));
+  els.modalBox._h = els.modalBox._h.replace('value="single" checked', 'value="single"').replace('value="multi" checked', 'value="multi"').replace('value="judge" checked', 'value="judge"');
+  values.ex_short = '1'; values.ex_essay = '0'; values.ex_case = '0'; values.ex_single = '0'; values.ex_multi = '0'; values.ex_judge = '0'; values.exMin = '30';
+  els.mOk.onclick();
+  const ge = S().banks.gongan.exam;
+  check('考试可以只抽一道简答', !!ge && ge.ids.length === 1 && T().byId(ge.ids[0]).type === 'short', JSON.stringify(ge && ge.counts));
+  ge.text[ge.ids[0]] = '宪法是根本法，是公民权利的保障书。';
+  els.btnHandIn.click();
+  check('大题交卷后进入待自评', app().includes('待自评') && app().includes('data-self="ok"'), app().slice(0, 300));
+  els.app.querySelectorAll('[data-self]')[0].click();
+  check('大题自评答对计入总分', S().banks.gongan.exam.result.score === 6 && app().includes('自评答对'), JSON.stringify(S().banks.gongan.exam.result));
+  S().banks.gongan.exam = null; T().setBank('python'); T().save();
   // 11. 持久化：用同一存储重新启动
   const before = { wrong: Object.keys(S().banks.python.wrong).length, custom: S().banks.python.custom.length, ov: Object.keys(S().banks.python.overrides).length, fav: Object.keys(S().banks.shigang.fav).length };
   for (const k in els) delete els[k];

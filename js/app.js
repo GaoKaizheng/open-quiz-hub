@@ -11,8 +11,14 @@ var WRONG_TARGET = 2;                      // 错题连续答对次数达到该�
 var TYPE_NAMES = { single: '单选', multi: '多选', judge: '判断', blank: '填空', short: '简答', essay: '论述', case: '案例', code: '代码' };
 var ALL_TYPES = ['single', 'multi', 'judge', 'blank', 'short', 'essay', 'case', 'code'];
 var SUBJECTIVE_TYPES = ['short', 'essay', 'case'];      // 主观题：自己作答 + 对照参考答案自评
-var EXAM_TYPES = ['single', 'multi', 'judge'];   // 可自动判分、可进入模拟考试的题型
-var EXAM_SCORE = { single: 2, judge: 2, multi: 4 };
+var TYPE_GROUPS = [                                     // 练习 / 考试按题型组筛选
+  { key: 'single', name: '单选题', types: ['single'] },
+  { key: 'multi', name: '不定项选择题', types: ['multi'] },
+  { key: 'judge', name: '判断题', types: ['judge'] },
+  { key: 'big', name: '大题类', types: ['blank', 'short', 'essay', 'case', 'code'] }
+];
+var EXAM_TYPES = ['single', 'multi', 'judge', 'short', 'essay', 'case'];   // 进考试的题型（大题交卷后自评）
+var EXAM_SCORE = { single: 2, judge: 2, multi: 4, short: 6, essay: 10, case: 10 };
 
 var app = document.getElementById('app');
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -241,22 +247,45 @@ function home() {
   Array.prototype.forEach.call(app.querySelectorAll('.tcard'), function (el) { el.onclick = function () { location.hash = '#/topic/' + encodeURIComponent(el.dataset.topic); }; });
 }
 
+function groupTypes(keys) {
+  var out = [];
+  TYPE_GROUPS.forEach(function (g) { if (keys.indexOf(g.key) >= 0) out = out.concat(g.types); });
+  return out;
+}
 function randomModal(typeFilter, topicName) {
   if (typeof typeFilter !== 'string') { typeFilter = ''; topicName = ''; }   // 防止把点击事件当成题型传进来
   var list = questions().filter(function (q) { return (!typeFilter || q.type === typeFilter) && (!topicName || q.topic === topicName); });
   var tps = []; list.forEach(function (q) { if (tps.indexOf(q.topic) < 0) tps.push(q.topic); });
+  var groups = TYPE_GROUPS.filter(function (g) { return list.some(function (q) { return g.types.indexOf(q.type) >= 0; }); });
+  var showGroups = !typeFilter && groups.length > 1;
+  var pool = function () {
+    var keys = showGroups ? Array.prototype.map.call(document.querySelectorAll('#rndGroups input:checked'), function (i) { return i.value; }) : groups.map(function (g) { return g.key; });
+    var types = groupTypes(keys);
+    var sel = tps.length > 1 ? Array.prototype.map.call(document.querySelectorAll('#rndTopics input:checked'), function (i) { return i.value; }) : tps;
+    return list.filter(function (q) { return types.indexOf(q.type) >= 0 && sel.indexOf(q.topic) >= 0; });
+  };
   openModal('<h3 style="margin-top:0">随机练习' + (typeFilter ? ' · ' + typeName(typeFilter) : '') + '</h3>' +
+    (showGroups ? '<label class="fld"><span>题型</span><div id="rndGroups">' + groups.map(function (g) { return '<label class="chk"><input type="checkbox" value="' + g.key + '" checked> ' + g.name + '</label>'; }).join('') + '</div></label>' : '') +
     (tps.length > 1 ? '<label class="fld"><span>练习范围</span><div id="rndTopics">' + tps.map(function (n) { return '<label class="chk"><input type="checkbox" value="' + esc(n) + '" checked> ' + esc(n) + '</label>'; }).join('') + '</div></label>' : '') +
     '<label class="fld"><span>题量</span><select id="rndCount"><option value="10">10 题</option><option value="20">20 题</option><option value="30">30 题</option><option value="50">50 题</option><option value="0">全部（' + list.length + ' 题）</option></select></label>' +
     '<div class="row" style="justify-content:flex-end"><button class="btn" id="mCancel">取消</button><button class="btn primary" id="mOk">开始</button></div>');
+  var refresh = function () {
+    var opt = document.querySelector('#rndCount option[value="0"]');
+    if (opt) opt.textContent = '全部（' + pool().length + ' 题）';
+  };
+  if (showGroups) Array.prototype.forEach.call(document.querySelectorAll('#rndGroups input'), function (i) { i.onchange = refresh; });
+  if (tps.length > 1) Array.prototype.forEach.call(document.querySelectorAll('#rndTopics input'), function (i) { i.onchange = refresh; });
   document.getElementById('mCancel').onclick = closeModal;
   document.getElementById('mOk').onclick = function () {
+    var keys = showGroups ? Array.prototype.map.call(document.querySelectorAll('#rndGroups input:checked'), function (i) { return i.value; }) : groups.map(function (g) { return g.key; });
+    if (!keys.length) { toast('请至少选择一种题型'); return; }
     var sel = tps.length > 1 ? Array.prototype.map.call(document.querySelectorAll('#rndTopics input:checked'), function (i) { return i.value; }) : tps;
+    var types = groupTypes(keys);
     var n = +document.getElementById('rndCount').value;
-    var pool = shuffle(list.filter(function (q) { return sel.indexOf(q.topic) >= 0; }));
-    if (n) pool = pool.slice(0, n);
-    if (!pool.length) { toast('所选范围内没有题目'); return; }
-    closeModal(); startPractice('random', pool.map(function (q) { return q.id; }), sel.length === 1 ? sel[0] : '');
+    var got = shuffle(list.filter(function (q) { return types.indexOf(q.type) >= 0 && sel.indexOf(q.topic) >= 0; }));
+    if (n) got = got.slice(0, n);
+    if (!got.length) { toast('所选范围内没有题目'); return; }
+    closeModal(); startPractice('random', got.map(function (q) { return q.id; }), sel.length === 1 ? sel[0] : '');
   };
 }
 
@@ -434,19 +463,48 @@ var timerId = null;
 function examModal() {
   var qs = questions();
   var avail = EXAM_TYPES.filter(function (t) { return qs.some(function (q) { return q.type === t; }); });
-  if (!avail.length) { toast('当前题库没有可自动判分的题型'); return; }
-  var defaults = { single: 15, multi: 5, judge: 10 };
-  openModal('<h3 style="margin-top:0">模拟考试设置</h3><p class="muted small">模拟考试只包含可自动判分的题型；填空题和代码题请通过顺序练习或背题模式练习。</p>' +
-    avail.map(function (t) { var n = qs.filter(function (q) { return q.type === t; }).length; return '<div class="fld"><span>' + typeName(t) + '题数量（每题 ' + EXAM_SCORE[t] + ' 分，题库共 ' + n + ' 题）</span><input type="number" id="ex_' + t + '" min="0" max="' + n + '" value="' + Math.min(defaults[t], n) + '"></div>'; }).join('') +
+  if (!avail.length) { toast('当前题库没有可进考试的题型'); return; }
+  var groups = TYPE_GROUPS.filter(function (g) {
+    return avail.some(function (t) { return g.types.indexOf(t) >= 0; });
+  });
+  var hasBig = avail.some(function (t) { return SUBJECTIVE_TYPES.indexOf(t) >= 0; });
+  var defaults = { single: 15, multi: 5, judge: 10, short: 2, essay: 1, case: 1 };
+  openModal('<h3 style="margin-top:0">模拟考试设置</h3><p class="muted small">先选题型，再填每类数量；填 0 表示不考该题型。' +
+    (hasBig ? '<br>大题类为自评题：交卷后对照参考答案选“答对 / 答错”，按分值计入总分。' : '') +
+    (qs.some(function (q) { return q.type === 'blank' || q.type === 'code'; }) ? '<br>填空题、代码题不进模拟考试，请用顺序练习或随机练习。' : '') + '</p>' +
+    '<label class="fld"><span>题型</span><div id="exGroups">' + groups.map(function (g) { return '<label class="chk"><input type="checkbox" value="' + g.key + '" checked> ' + g.name + '</label>'; }).join('') + '</div></label>' +
+    avail.map(function (t) {
+      var n = qs.filter(function (q) { return q.type === t; }).length;
+      var g = TYPE_GROUPS.filter(function (x) { return x.types.indexOf(t) >= 0; })[0];
+      return '<div class="fld ex-row" data-group="' + (g ? g.key : '') + '"><span>' + typeName(t) + '题数量（每题 ' + (EXAM_SCORE[t] || 0) + ' 分，题库共 ' + n + ' 题）</span><input type="number" id="ex_' + t + '" min="0" max="' + n + '" value="' + Math.min(defaults[t] || 0, n) + '"></div>';
+    }).join('') +
     '<div class="fld"><span>限时（分钟）</span><input type="number" id="exMin" min="1" max="300" value="30"></div>' +
     '<div class="row" style="justify-content:flex-end"><button class="btn" id="mCancel">取消</button><button class="btn primary" id="mOk">开始考试</button></div>');
+  var sync = function () {
+    var keys = Array.prototype.map.call(document.querySelectorAll('#exGroups input:checked'), function (i) { return i.value; });
+    Array.prototype.forEach.call(document.querySelectorAll('.ex-row'), function (row) {
+      var on = keys.indexOf(row.dataset.group) >= 0;
+      row.style.display = on ? '' : 'none';
+      var inp = row.querySelector('input');
+      if (inp) inp.disabled = !on;
+    });
+  };
+  Array.prototype.forEach.call(document.querySelectorAll('#exGroups input'), function (i) { i.onchange = sync; });
+  sync();
   document.getElementById('mCancel').onclick = closeModal;
   document.getElementById('mOk').onclick = function () {
+    var keys = Array.prototype.map.call(document.querySelectorAll('#exGroups input:checked'), function (i) { return i.value; });
+    if (!keys.length) { toast('请至少选择一种题型'); return; }
+    var types = groupTypes(keys);
     var picked = [], meta = {};
-    avail.forEach(function (t) { var n = Math.max(0, +document.getElementById('ex_' + t).value || 0); meta[t] = n; picked = picked.concat(shuffle(qs.filter(function (q) { return q.type === t; })).slice(0, n)); });
+    avail.forEach(function (t) {
+      if (types.indexOf(t) < 0) return;
+      var n = Math.max(0, +document.getElementById('ex_' + t).value || 0);
+      meta[t] = n; picked = picked.concat(shuffle(qs.filter(function (q) { return q.type === t; })).slice(0, n));
+    });
     if (!picked.length) { toast('请至少选择一道题'); return; }
     var min = Math.max(1, +document.getElementById('exMin').value || 30);
-    curState().exam = { ids: shuffle(picked).map(function (q) { return q.id; }), counts: meta, picked: {}, startAt: Date.now(), minutes: min, cur: 0, submitted: false };
+    curState().exam = { ids: shuffle(picked).map(function (q) { return q.id; }), counts: meta, picked: {}, text: {}, self: {}, startAt: Date.now(), minutes: min, cur: 0, submitted: false };
     save(); closeModal(); location.hash = '#/exam'; exam();
   };
 }
@@ -466,21 +524,37 @@ function exam() {
   var e = curState().exam;
   if (!e) { app.innerHTML = '<h2 class="sec" style="margin-top:0">模拟考试</h2>' + emptyCard('当前没有进行中的考试', '<div class="row"><button class="btn primary" id="btnExamNew">开始一场模拟考试</button><a class="btn" href="#/home">返回首页</a></div>'); document.getElementById('btnExamNew').onclick = examModal; return; }
   if (e.submitted) return examResult();
-  var q = byId(e.ids[e.cur]), picked = e.picked[q.id] || [];
-  var answered = Object.keys(e.picked).filter(function (k) { return e.picked[k].length; }).length;
-  var full = 0; Object.keys(e.counts).forEach(function (t) { full += e.counts[t] * EXAM_SCORE[t]; });
+  if (!e.text) e.text = {};
+  if (!e.self) e.self = {};
+  var q = byId(e.ids[e.cur]), picked = e.picked[q.id] || [], subj = SUBJECTIVE_TYPES.indexOf(q.type) >= 0;
+  var answeredOf = function (id) { var qq = byId(id); return (e.picked[id] || []).length > 0 || !!(qq && SUBJECTIVE_TYPES.indexOf(qq.type) >= 0 && String(e.text[id] || '').trim()); };
+  var answered = e.ids.filter(answeredOf).length;
+  var full = 0; Object.keys(e.counts).forEach(function (t) { full += e.counts[t] * (EXAM_SCORE[t] || 0); });
   app.innerHTML = '<section class="card"><div class="row between"><div class="row"><b>模拟考试</b><span class="timer" id="timer">--:--</span></div><button class="btn danger small" id="btnHandIn">交卷</button></div>' +
-    '<div class="muted small" style="margin-top:2px">共 ' + e.ids.length + ' 题 · 满分 ' + full + ' 分 · 已答 ' + answered + ' 题</div>' +
-    '<div class="palette" style="margin-top:12px">' + e.ids.map(function (id, i) { return '<button class="pal ' + ((e.picked[id] || []).length ? 'done' : '') + ' ' + (i === e.cur ? 'cur' : '') + '" data-i="' + i + '">' + (i + 1) + '</button>'; }).join('') + '</div></section>' +
+    '<div class="muted small" style="margin-top:2px">共 ' + e.ids.length + ' 题 · 满分 ' + full + ' 分 · 已答 <span id="ansCount">' + answered + '</span> 题</div>' +
+    '<div class="palette" style="margin-top:12px">' + e.ids.map(function (id, i) { return '<button class="pal ' + (answeredOf(id) ? 'done' : '') + ' ' + (i === e.cur ? 'cur' : '') + '" data-i="' + i + '">' + (i + 1) + '</button>'; }).join('') + '</div></section>' +
     '<section class="card" style="margin-top:14px"><div class="row between small muted"><span>第 ' + (e.cur + 1) + ' 题 ' + typeTag(q.type) + (q.type === 'multi' ? '（可选多项）' : '') + '</span></div>' +
-    stemHTML(q) + '<div id="opts">' + optionsHTML(q, { picked: picked, locked: false }) + '</div>' +
-    '<div class="row between"><button class="btn ghost" id="btnPrev" ' + (e.cur === 0 ? 'disabled' : '') + '>上一题</button><div class="row">' + (e.cur + 1 < e.ids.length ? '<button class="btn primary" id="btnNext">下一题</button>' : '') + '<button class="btn primary" id="btnHandIn2">交卷</button></div></div></section>';
+    stemHTML(q) +
+    (subj
+      ? '<div class="muted small" style="margin:0 0 6px">本题交卷后自评：先写下要点，交卷时对照参考答案选“答对 / 答错”</div><textarea class="plain essay-editor" id="examText" placeholder="写下你的答案要点…">' + esc(e.text[q.id] || '') + '</textarea>'
+      : '<div id="opts">' + optionsHTML(q, { picked: picked, locked: false }) + '</div>') +
+    '<div class="row between" style="margin-top:10px"><button class="btn ghost" id="btnPrev" ' + (e.cur === 0 ? 'disabled' : '') + '>上一题</button><div class="row">' + (e.cur + 1 < e.ids.length ? '<button class="btn primary" id="btnNext">下一题</button>' : '') + '<button class="btn primary" id="btnHandIn2">交卷</button></div></div></section>';
   startTimer();
-  Array.prototype.forEach.call(app.querySelectorAll('#opts .opt'), function (b) { b.onclick = function () {
-    var L = b.dataset.opt;
-    e.picked[q.id] = q.type === 'single' || q.type === 'judge' ? [L] : (picked.indexOf(L) >= 0 ? picked.filter(function (x) { return x !== L; }) : picked.concat([L]).sort());
-    save(); exam();
-  }; });
+  if (subj) {
+    var ta = document.getElementById('examText');
+    if (ta) ta.oninput = function () {
+      e.text[q.id] = ta.value;
+      clearTimeout(exam._t); exam._t = setTimeout(save, 400);
+      var c = document.getElementById('ansCount');
+      if (c) c.textContent = e.ids.filter(answeredOf).length;
+    };
+  } else {
+    Array.prototype.forEach.call(app.querySelectorAll('#opts .opt'), function (b) { b.onclick = function () {
+      var L = b.dataset.opt;
+      e.picked[q.id] = q.type === 'single' || q.type === 'judge' ? [L] : (picked.indexOf(L) >= 0 ? picked.filter(function (x) { return x !== L; }) : picked.concat([L]).sort());
+      save(); exam();
+    }; });
+  }
   Array.prototype.forEach.call(app.querySelectorAll('.pal'), function (b) { b.onclick = function () { e.cur = +b.dataset.i; save(); exam(); }; });
   document.getElementById('btnPrev').onclick = function () { e.cur--; save(); exam(); };
   var n = document.getElementById('btnNext'); if (n) n.onclick = function () { e.cur++; save(); exam(); };
@@ -489,32 +563,79 @@ function exam() {
 }
 function submitExam(auto) {
   var st = curState(), e = st.exam; if (!e || e.submitted) return;
-  var unanswered = e.ids.filter(function (id) { return !(e.picked[id] || []).length; });
+  if (!e.text) e.text = {};
+  if (!e.self) e.self = {};
+  var isSubj = function (id) { var q = byId(id); return !!q && SUBJECTIVE_TYPES.indexOf(q.type) >= 0; };
+  var unanswered = e.ids.filter(function (id) {
+    if (isSubj(id)) return !String(e.text[id] || '').trim();
+    return !(e.picked[id] || []).length;
+  });
   if (!auto && unanswered.length && !confirm('还有 ' + unanswered.length + ' 题未作答，确定交卷吗？')) return;
   clearInterval(timerId);
   var score = 0, right = 0;
-  e.ids.forEach(function (id) { var q = byId(id); var p = e.picked[id] || []; var ok = p.length && sameSet(p, optionModel(q).answer); if (ok) { right++; score += EXAM_SCORE[q.type]; } if (p.length) recordResult(q, ok); });
-  var full = 0; Object.keys(e.counts).forEach(function (t) { full += e.counts[t] * EXAM_SCORE[t]; });
+  e.ids.forEach(function (id) {
+    if (isSubj(id)) return;                        // 大题交卷后自评，先不计分
+    var q = byId(id), p = e.picked[id] || [];
+    var ok = p.length && sameSet(p, optionModel(q).answer);
+    if (ok) { right++; score += EXAM_SCORE[q.type]; }
+    if (p.length) recordResult(q, ok);
+  });
+  var full = 0; Object.keys(e.counts).forEach(function (t) { full += e.counts[t] * (EXAM_SCORE[t] || 0); });
   e.submitted = true; e.result = { score: score, full: full, right: right, secs: Math.max(1, Math.round((Date.now() - e.startAt) / 1000)), auto: !!auto };
   save(); examResult();
 }
 function examResult() {
   var e = curState().exam, r = e.result;
-  var judgeOf = function (id) { var q = byId(id); var p = e.picked[id] || []; return !!(p.length && sameSet(p, optionModel(q).answer)); };
+  if (!e.self) e.self = {};
+  var isSubj = function (id) { var q = byId(id); return !!q && SUBJECTIVE_TYPES.indexOf(q.type) >= 0; };
+  var score = 0, right = 0, pending = 0;
+  e.ids.forEach(function (id) {
+    var q = byId(id);
+    if (isSubj(id)) {
+      if (e.self[id] === true) { score += EXAM_SCORE[q.type] || 0; right++; }
+      else if (e.self[id] !== false) pending++;
+      return;
+    }
+    var p = e.picked[id] || [];
+    if (p.length && sameSet(p, optionModel(q).answer)) { score += EXAM_SCORE[q.type]; right++; }
+  });
+  r.score = score; r.right = right;
+  var judgeOf = function (id) {
+    var q = byId(id); if (!q) return 'bad';
+    if (isSubj(id)) return e.self[id] === true ? 'ok' : (e.self[id] === false ? 'bad' : '');
+    var p = e.picked[id] || []; return !!(p.length && sameSet(p, optionModel(q).answer)) ? 'ok' : 'bad';
+  };
   app.innerHTML = '<section class="card" style="text-align:center"><div class="muted small">模拟考试成绩' + (r.auto ? '（已到时间，自动交卷）' : '') + '</div>' +
-    '<div class="score">' + r.score + '<span style="font-size:20px;color:var(--muted)"> / ' + r.full + ' 分</span></div>' +
-    '<div class="muted">答对 ' + r.right + ' / ' + e.ids.length + ' 题 · 正确率 ' + Math.round(r.right / e.ids.length * 100) + '% · 用时 ' + fmtTime(r.secs) + '</div>' +
+    '<div class="score">' + score + '<span style="font-size:20px;color:var(--muted)"> / ' + r.full + ' 分</span></div>' +
+    '<div class="muted">答对 ' + right + ' / ' + e.ids.length + ' 题' + (pending ? ' · 待自评 ' + pending + ' 题' : '') + ' · 正确率 ' + Math.round(right / e.ids.length * 100) + '% · 用时 ' + fmtTime(r.secs) + '</div>' +
+    (pending ? '<div class="muted small" style="margin-top:6px">往下找到“待自评”的大题，对照参考答案点“答对 / 答错”，分数会实时更新。</div>' : '') +
     '<div class="row" style="justify-content:center;margin-top:16px"><button class="btn primary" id="btnExamAgain">再来一套</button><button class="btn" id="btnExamHome">返回首页</button></div></section>' +
     '<h2 class="sec">逐题回顾 <span class="muted small">（点击题号跳转）</span></h2><div class="card" style="padding:14px"><div class="palette">' +
-    e.ids.map(function (id, i) { return '<button class="pal ' + (judgeOf(id) ? 'ok' : 'bad') + '" data-i="' + i + '">' + (i + 1) + '</button>'; }).join('') + '</div></div>' +
+    e.ids.map(function (id, i) { var s = judgeOf(id); return '<button class="pal ' + (s === 'ok' ? 'ok' : s === 'bad' ? 'bad' : '') + '" data-i="' + i + '">' + (i + 1) + '</button>'; }).join('') + '</div></div>' +
     '<div style="margin-top:14px">' + e.ids.map(function (id, i) {
-      var q = byId(id), p = e.picked[id] || [], ok = judgeOf(id);
-      return '<section class="card" id="rv-' + i + '" style="margin-bottom:12px"><div class="row between small muted"><span>第 ' + (i + 1) + ' 题 · ' + esc(q.topic) + ' ' + typeTag(q.type) + '</span><span>' + (ok ? '<span class="ans">答对</span>' : '<span style="color:var(--bad)">答错</span>') + (p.length ? ' · 你选了 ' + p.join(' ') : ' · 未作答') + '</span></div>' +
-        stemHTML(q, 'stem') + optionsHTML(q, { picked: p, locked: true }) + (p.length ? resultHTML(ok) : '<div class="result bad"><b>未作答</b> · 正确答案：' + esc(answerText(q)) + '</div>') + answerPanelHTML(q) + '</section>';
+      var q = byId(id), p = e.picked[id] || [], sub = isSubj(id), s = judgeOf(id);
+      var status = sub ? (e.self[id] === true ? '<span class="ans">自评答对</span>' : e.self[id] === false ? '<span style="color:var(--bad)">自评答错</span>' : '<span class="muted">待自评</span>') : (s === 'ok' ? '<span class="ans">答对</span>' : '<span style="color:var(--bad)">答错</span>');
+      var bodyHtml = '';
+      if (sub) {
+        bodyHtml = (e.text[id] ? '<div class="answer-box"><div class="ab-title">你的作答</div><div class="ab-main">' + esc(e.text[id]) + '</div></div>' : '<div class="result bad"><b>未作答</b></div>') +
+          answerPanelHTML(q) +
+          (e.self[id] === undefined
+            ? '<div class="row"><button class="btn primary" data-self="ok" data-id="' + id + '" data-i="' + i + '">答对 +' + (EXAM_SCORE[q.type] || 0) + ' 分</button><button class="btn danger" data-self="bad" data-id="' + id + '" data-i="' + i + '">答错</button></div>'
+            : resultHTML(e.self[id] === true, '（自评）'));
+      } else {
+        bodyHtml = (p.length ? resultHTML(s === 'ok') : '<div class="result bad"><b>未作答</b> · 正确答案：' + esc(answerText(q)) + '</div>') + answerPanelHTML(q);
+      }
+      return '<section class="card" id="rv-' + i + '" style="margin-bottom:12px"><div class="row between small muted"><span>第 ' + (i + 1) + ' 题 · ' + esc(q.topic) + ' ' + typeTag(q.type) + '</span><span>' + status + (sub ? '' : (p.length ? ' · 你选了 ' + p.join(' ') : ' · 未作答')) + '</span></div>' +
+        stemHTML(q, 'stem') + (sub ? '' : optionsHTML(q, { picked: p, locked: true })) + bodyHtml + '</section>';
     }).join('') + '</div>';
   document.getElementById('btnExamAgain').onclick = examModal;
   document.getElementById('btnExamHome').onclick = function () { curState().exam = null; save(); location.hash = '#/home'; };
   Array.prototype.forEach.call(app.querySelectorAll('.pal'), function (b) { b.onclick = function () { var el = document.getElementById('rv-' + b.dataset.i); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }; });
+  Array.prototype.forEach.call(app.querySelectorAll('[data-self]'), function (b) { b.onclick = function () {
+    var id = b.dataset.id, ok = b.dataset.self === 'ok', q = byId(id), i = b.dataset.i;
+    e.self[id] = ok; recordResult(q, ok); save(); examResult();
+    var el = document.getElementById('rv-' + i); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }; });
   remindExportIfNeeded();
 }
 
