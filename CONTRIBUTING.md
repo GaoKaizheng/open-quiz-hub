@@ -13,7 +13,7 @@
 ## 不会接受的改动
 
 - **改题目 id**：id 是进度、错题本、收藏的唯一依据，一改就断档。改内容不改 id。
-- **直接编辑 `js/bank-*.js`**：那是编译产物，下次构建会被覆盖。改 `data/banks/*.json`。
+- **直接编辑 `js/bank-*.js` / `js/study-*.js`**：那是编译产物，下次构建会被覆盖。改 `data/banks/*.json` 和 `data/study/*.json`。
 - 提交个人做题备份、`刷题备份_*.json`、导出的题库文件（这些属于个人数据）。
 - 无授权搬运他人的题库或付费资料。
 - 与题目内容无关的改动（格式化全库、改缩进、改文案风格）。
@@ -54,6 +54,24 @@ node tools/build-banks.js
 3. 运行 `node tools/build-banks.js`，会生成 `js/bank-你的题库.js`。
 4. 在 `index.html` 里，`js/app.js` **之前**加一行 `<script src="js/bank-你的题库.js"></script>`。
 5. 本地打开 `index.html`，在顶栏题库下拉里能看到它就行。
+
+## 写/改专题讲义
+
+学习模式的讲义放在 `data/study/<题库id>.json`，与题库 `topics` 一一对应。
+
+1. 新建或打开 `data/study/<题库id>.json`（例如 `gongan.json`）。
+2. 顶层 key 写专题名（必须与 `data/banks/<题库id>.json` 的 `topics[].name` 完全一致）。
+3. 每章写 `kicker`（小标题）、`lead`（导语）、`terms`（术语：`t` 名称、`d` 定义、`p` 要点数组、可选 `eg` 例子 / `tip` 记忆提示）、`map`（`center` + `branches[].name` + `branches[].leaves`）。
+4. 运行 `node tools/build-banks.js`，会校验并生成 `js/study-<题库id>.js`；提交时两个文件一起带上。
+5. 新增讲义还别忘了在 `index.html` 里 `js/app.js` 之前加一行 `<script src="js/study-<题库id>.js"></script>`。
+
+讲义要求：一句话能说清的定义、要点不超过 5 条、导图分支 3–5 个（叶子 2–5 条），别把整章教材抄进来。
+
+## 改样式与外观
+
+- 颜色、字号、圆角、阴影都收在 `css/style.css` 顶部的变量里；深色主题是 `html[data-theme="dark"]` 覆盖同一批变量，不要在各组件里写死颜色。
+- 四种强调色靠 `html[data-accent="indigo|pine|cinnabar|plum"]` 切换，加新颜色只需在 `js/app.js` 的 `ACCENTS` 里补一项，并在样式文件里补对应覆盖。
+- 改完请至少验证浅色 / 深色两套下首页、练习、学习三个页面。
 
 ## 题目质量要求
 

@@ -19,6 +19,26 @@ var TYPE_GROUPS = [                                     // 练习 / 考试按题
 ];
 var EXAM_TYPES = ['single', 'multi', 'judge', 'short', 'essay', 'case'];   // 进考试的题型（大题交卷后自评）
 var EXAM_SCORE = { single: 2, judge: 2, multi: 4, short: 6, essay: 10, case: 10 };
+var THEME_KEY = 'quiz-hub-theme';                                        // 外观偏好的快速读取副本（首屏防闪烁）
+var ACCENTS = [
+  { key: 'indigo', name: '靛蓝', color: '#2563eb' },
+  { key: 'pine', name: '松绿', color: '#0f7a55' },
+  { key: 'cinnabar', name: '朱砂', color: '#bf4232' },
+  { key: 'plum', name: '紫檀', color: '#6f4bb0' }
+];
+function defaultTheme() { return { mode: 'auto', accent: 'indigo', fs: 'm', motion: 'on' }; }
+function readThemeFile() { try { var t = JSON.parse(localStorage.getItem(THEME_KEY) || 'null'); return t && typeof t === 'object' ? t : null; } catch (e) { return null; } }
+function prefersDark() { try { return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches); } catch (e) { return false; } }
+function applyTheme(t) {
+  t = Object.assign(defaultTheme(), t || {});
+  var dark = t.mode === 'dark' || (t.mode === 'auto' && prefersDark());
+  var el = document.documentElement;
+  el.dataset.theme = dark ? 'dark' : 'light';
+  el.dataset.accent = t.accent;
+  el.dataset.fs = t.fs;
+  el.dataset.motion = t.motion;
+}
+applyTheme(readThemeFile());                                             // 样式表加载后立刻套用，避免深浅色闪一下
 
 var app = document.getElementById('app');
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -46,9 +66,9 @@ var idbOk = false;
 var reciteRevealed = {};
 
 function newState() {
-  return { v: VERSION, current: BUILTIN_BANKS[0] ? BUILTIN_BANKS[0].id : '', banks: {}, userBanks: [], bankNames: {}, lastSaved: 0, ui: { reciteHide: false } };
+  return { v: VERSION, current: BUILTIN_BANKS[0] ? BUILTIN_BANKS[0].id : '', banks: {}, userBanks: [], bankNames: {}, lastSaved: 0, ui: { reciteHide: false, theme: null } };
 }
-function newBankState() { return { custom: [], overrides: {}, deleted: {}, fav: {}, wrong: {}, stats: {}, drafts: {}, session: null, exam: null }; }
+function newBankState() { return { custom: [], overrides: {}, deleted: {}, fav: {}, wrong: {}, stats: {}, drafts: {}, session: null, exam: null, study: { ch: '', done: {} } }; }
 function banks() { return BUILTIN_BANKS.concat(S.userBanks); }
 function bank(id) { for (var i = 0; i < banks().length; i++) if (banks()[i].id === id) return banks()[i]; return null; }
 function bankName(b) { return S.bankNames[b.id] || b.name; }
@@ -56,6 +76,17 @@ function bankState(id) { if (!S.banks[id]) S.banks[id] = newBankState(); return 
 function curId() { return bank(S.current) ? S.current : (banks()[0] ? banks()[0].id : ''); }
 function curBank() { return bank(curId()); }
 function curState() { return bankState(curId()); }
+function themeOf() {
+  var t = (S && S.ui && S.ui.theme) ? S.ui.theme : readThemeFile();
+  return Object.assign(defaultTheme(), t || {});
+}
+function ensureTheme() {
+  if (!S.ui) S.ui = { reciteHide: false };
+  S.ui.theme = Object.assign(defaultTheme(), S.ui.theme || readThemeFile() || {});
+  applyTheme(S.ui.theme);
+  try { localStorage.setItem(THEME_KEY, JSON.stringify(S.ui.theme)); } catch (e) { }
+  return S.ui.theme;
+}
 function questions(bid) {
   var b = bank(bid || curId()); if (!b) return [];
   var st = bankState(b.id), out = [];
@@ -204,7 +235,9 @@ function resultHTML(ok, extra) {
 function startPractice(mode, ids, topic) {
   if (!ids.length) { toast('没有可练习的题目'); return; }
   curState().session = { mode: mode, topic: topic || '', ids: ids, i: 0, results: {}, startAt: Date.now() };
-  save(); location.hash = '#/practice';
+  save();
+  // 已经停在练习页（例如结果页点“重做本轮错题”）时 hash 不变，不会触发 hashchange，必须自己重绘
+  if (location.hash === '#/practice') practice(); else location.hash = '#/practice';
 }
 function remindExportIfNeeded() {
   if (persisted()) return;
@@ -213,6 +246,34 @@ function remindExportIfNeeded() {
   document.getElementById('mExport').onclick = function () { exportAll(); closeModal(); };
 }
 function exportAll() { download('刷题备份_' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify({ app: 'quiz-hub', format: 'backup', version: VERSION, exportedAt: new Date().toISOString(), data: S }, null, 1)); toast('备份文件已导出'); }
+
+/* ===================== 外观设置 ===================== */
+function setTheme(patch) {
+  var t = Object.assign(themeOf(), patch);
+  if (S) { if (!S.ui) S.ui = { reciteHide: false }; S.ui.theme = t; save(); }
+  try { localStorage.setItem(THEME_KEY, JSON.stringify(t)); } catch (e) { }
+  applyTheme(t);
+  openTheme();                                   // 重画一遍，让选中态即时更新
+}
+function openTheme() {
+  var t = themeOf();
+  function chip(attr, val, label) { return '<button class="chip' + (t[attr.key] === val ? ' on' : '') + '" data-' + attr.data + '="' + val + '">' + label + '</button>'; }
+  var MODE = { key: 'mode', data: 'tmode' }, ACC = { key: 'accent', data: 'taccent' }, FS = { key: 'fs', data: 'tfs' }, MO = { key: 'motion', data: 'tmotion' };
+  openModal('<h3 style="margin-top:0">外观设置</h3>' +
+    '<p class="muted small" style="margin-top:-4px">底色、强调色、字号与动效都会记在本机，并随备份文件一起导出。</p>' +
+    '<div class="theme-sec"><div class="theme-label">底色</div><div class="chip-row">' + chip(MODE, 'auto', '跟随系统') + chip(MODE, 'light', '浅色') + chip(MODE, 'dark', '深色') + '</div></div>' +
+    '<div class="theme-sec"><div class="theme-label">强调色</div><div class="sw-row">' + ACCENTS.map(function (a) {
+      return '<button class="sw' + (t.accent === a.key ? ' on' : '') + '" data-taccent="' + a.key + '" title="' + a.name + '" style="background:' + a.color + '1f"><b style="color:' + a.color + '">' + a.name + '</b><i style="background:' + a.color + '"></i></button>';
+    }).join('') + '</div></div>' +
+    '<div class="theme-sec"><div class="theme-label">字号</div><div class="chip-row">' + chip(FS, 's', '小') + chip(FS, 'm', '标准') + chip(FS, 'l', '大') + '</div></div>' +
+    '<div class="theme-sec"><div class="theme-label">动效</div><div class="chip-row">' + chip(MO, 'on', '开启') + chip(MO, 'off', '关闭') + '</div></div>' +
+    '<div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn primary" id="mThemeDone">完成</button></div>');
+  Array.prototype.forEach.call(document.querySelectorAll('[data-tmode]'), function (b) { b.onclick = function () { setTheme({ mode: b.dataset.tmode }); }; });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-taccent]'), function (b) { b.onclick = function () { setTheme({ accent: b.dataset.taccent }); }; });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-tfs]'), function (b) { b.onclick = function () { setTheme({ fs: b.dataset.tfs }); }; });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-tmotion]'), function (b) { b.onclick = function () { setTheme({ motion: b.dataset.tmotion }); }; });
+  document.getElementById('mThemeDone').onclick = closeModal;
+}
 
 /* ===================== 页面：首页 ===================== */
 function home() {
@@ -231,6 +292,7 @@ function home() {
     '<div class="grid" style="margin:16px 0 4px">' +
     '<a class="card stat" href="#/wrong"><b>' + Object.keys(st.wrong).length + '</b><span class="muted small">错题本</span></a>' +
     '<a class="card stat" href="#/fav"><b>' + Object.keys(st.fav).length + '</b><span class="muted small">收藏题</span></a>' +
+    '<a class="card stat" href="#/study"><b>' + studyDoneCount() + '/' + studyChapters().length + '</b><span class="muted small">学习进度</span></a>' +
     '<a class="card stat" href="#/recite"><b>' + qs.length + '</b><span class="muted small">背题模式</span></a></div>' +
     '<h2 class="sec">按专题练习</h2><div class="grid">' +
     topics().map(function (t) {
@@ -827,7 +889,7 @@ function renderData(body) {
     readTextFile(f, function (txt) {
       try { var j = JSON.parse(txt); var data = j.format === 'backup' ? j.data : (j.data && j.data.banks ? j.data : null); if (!data || !data.banks) throw new Error('x');
         if (!confirm('导入将覆盖当前所有数据（题库、题目、进度、错题本），确定继续吗？')) return;
-        S = Object.assign(newState(), data); if (!bank(S.current)) S.current = banks()[0].id; save(); renderBankSelect(); toast('备份已导入'); managePage();
+        S = Object.assign(newState(), data); if (!bank(S.current)) S.current = banks()[0].id; ensureTheme(); save(); renderBankSelect(); toast('备份已导入'); managePage();
       } catch (err) { toast('导入失败：不是有效的备份文件'); } });
   };
   document.getElementById('btnClearStats').onclick = function () { if (confirm('确定清空当前题库的全部做题记录、错题本和收藏吗？')) { st.stats = {}; st.wrong = {}; st.fav = {}; st.session = null; st.exam = null; save(); toast('已清空做题记录'); renderData(body); } };
@@ -952,13 +1014,224 @@ function parseMarkdown(lines, defaultTopic, defaultType) {
   flush(); return { questions: out, errors: errors };
 }
 
+/* ===================== 学习模式 ===================== */
+var STUDY_DATA = window.QUIZ_STUDY || {};
+var miniState = { ans: {} };
+
+function studyOf(bid) { return STUDY_DATA[bid || curId()] || null; }
+function studyState() {
+  var st = curState();
+  if (!st.study) st.study = { ch: '', done: {} };
+  if (!st.study.done) st.study.done = {};
+  return st.study;
+}
+function studyChapters() {
+  var qs = questions(), out = [];
+  topics().forEach(function (t) {
+    var n = qs.filter(function (q) { return q.topic === t.name; }).length;
+    if (n) out.push({ key: t.name, title: t.title || '', count: n });
+  });
+  return out;
+}
+function studyDoneCount() { var ss = studyState(), n = 0; studyChapters().forEach(function (c) { if (ss.done[c.key]) n++; }); return n; }
+function chapterOf(data, key) {
+  if (!data || !data.chapters) return null;
+  for (var i = 0; i < data.chapters.length; i++) if (data.chapters[i].key === key) return data.chapters[i];
+  return null;
+}
+
+/* 由 branches 文字自动排版成 SVG，贡献者不用手画坐标 */
+function buildMindmap(map) {
+  if (!map || !map.center) return '';
+  var branches = (map.branches || []).slice(0, 6);
+  if (!branches.length) return '';
+  var COLORS = ['#2563eb', '#0f7a55', '#b4622b', '#7a4bb5', '#1f7a9c', '#a03a5a'];
+  var W = 760, LEFT = 12, CX = 212, BX = 300, BW = 168, LX = 498;
+  var rows = [], y = 18;
+  branches.forEach(function (br, i) {
+    var leaves = (br.leaves || []).slice(0, 6);
+    var h = Math.max(40, leaves.length * 24 + 12);
+    rows.push({ y: y, h: h, br: br, leaves: leaves, i: i });
+    y += h + 10;
+  });
+  var H = Math.max(y + 8, 150);
+  var cy = (rows[0].y + rows[rows.length - 1].y + rows[rows.length - 1].h) / 2;
+  var s = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="思维导图">';
+  s += '<rect class="mm-center" x="' + LEFT + '" y="' + (cy - 32) + '" width="' + CX + '" height="64" rx="16"/>';
+  s += '<text class="mm-center-text" x="' + (LEFT + CX / 2) + '" y="' + (cy + 5) + '" text-anchor="middle">' + esc(map.center) + '</text>';
+  rows.forEach(function (r) {
+    var c = COLORS[r.i % COLORS.length], ry = r.y + r.h / 2;
+    s += '<path class="mm-link" style="stroke:' + c + '" d="M' + (LEFT + CX) + ' ' + cy + ' C ' + (LEFT + CX + 44) + ' ' + cy + ', ' + (BX - 44) + ' ' + ry + ', ' + BX + ' ' + ry + '"/>';
+    s += '<rect class="mm-pill" style="stroke:' + c + '" x="' + BX + '" y="' + (ry - 14) + '" width="' + BW + '" height="28" rx="14"/>';
+    s += '<text class="mm-branch-text" style="fill:' + c + '" x="' + (BX + BW / 2) + '" y="' + (ry + 4) + '" text-anchor="middle">' + esc(r.br.name || '') + '</text>';
+    var ly0 = ry - (r.leaves.length - 1) * 12;
+    r.leaves.forEach(function (lf, k) {
+      var ly = ly0 + k * 24;
+      s += '<circle class="mm-dot" style="fill:' + c + '" cx="' + (LX - 16) + '" cy="' + ly + '" r="3"/>';
+      s += '<text class="mm-leaf" x="' + LX + '" y="' + (ly + 4) + '">' + esc(lf) + '</text>';
+    });
+  });
+  return s + '</svg>';
+}
+
+function pickMini(qs) {
+  var obj = qs.filter(function (q) { return q.type === 'single' || q.type === 'judge'; });
+  var mul = qs.filter(function (q) { return q.type === 'multi'; });
+  var out = shuffle(obj).slice(0, 2);
+  if (mul.length) out.push(shuffle(mul)[0]);
+  else { var extra = shuffle(obj).filter(function (q) { return out.indexOf(q) < 0; }); if (extra.length) out.push(extra[0]); }
+  return out;
+}
+function miniHTML(qs) {
+  var picks = pickMini(qs);
+  if (!picks.length) return '';
+  miniState = { ans: {} };
+  var cards = picks.map(function (q) {
+    var m = optionModel(q);
+    return '<article class="mq" data-id="' + esc(q.id) + '">' +
+      '<div class="mq-q"><span class="mq-tag">' + typeName(q.type) + '</span><span>' + esc(q.stem) + '</span></div>' +
+      '<div class="mq-opts">' + m.options.map(function (t, j) {
+        var L = LETTERS[j];
+        return '<button class="mq-o" data-id="' + esc(q.id) + '" data-k="' + L + '"><b>' + L + '</b><span>' + esc(t) + '</span></button>';
+      }).join('') + '</div>' +
+      (q.type === 'multi' ? '<div class="mq-act"><button class="btn small ghost" data-sub="' + esc(q.id) + '">提交本题</button></div>' : '') +
+      '<div class="mq-ft" id="mqft-' + esc(q.id) + '"></div></article>';
+  }).join('');
+  return '<section class="card mini-quiz"><div class="mq-hd"><div><h3>本章自测</h3><p>随手 3 题，检验这一专题记住没有；答错会自动进错题本。</p></div>' +
+    '<button class="btn small ghost" id="miniNew" style="margin-left:auto">换一组</button></div><div class="mq-list">' + cards + '</div></section>';
+}
+function miniPaint(q, picks) {
+  var m = optionModel(q), ok = sameSet(picks, m.answer);
+  Array.prototype.forEach.call(app.querySelectorAll('.mq-o'), function (b) {
+    if (b.dataset.id !== q.id) return;
+    var k = b.dataset.k;
+    b.classList.remove('sel');
+    if (m.answer.indexOf(k) >= 0) b.classList.add('right');
+    else if (picks.indexOf(k) >= 0) b.classList.add('wrong');
+    b.disabled = true;
+  });
+  var ft = document.getElementById('mqft-' + q.id); if (!ft) return;
+  ft.className = 'mq-ft ' + (ok ? 'ok' : 'bad');
+  ft.innerHTML = '<b>' + (ok ? '答对了' : '答错了') + '</b> 正确答案：' + esc(m.answer.join('')) +
+    (q.analysis ? '<div class="mq-ana">' + esc(q.analysis) + '</div>' : '');
+  recordResult(q, ok);
+  if (!ok) toast('已收入错题本');
+}
+function wireMini() {
+  Array.prototype.forEach.call(app.querySelectorAll('.mq-o'), function (b) {
+    b.onclick = function () {
+      var id = b.dataset.id, q = byId(id); if (!q || miniState.ans[id]) return;
+      if (q.type === 'multi') { b.classList.toggle('sel'); return; }
+      miniState.ans[id] = [b.dataset.k];
+      miniPaint(q, miniState.ans[id]);
+    };
+  });
+  Array.prototype.forEach.call(app.querySelectorAll('[data-sub]'), function (b) {
+    b.onclick = function () {
+      var id = b.dataset.sub, q = byId(id); if (!q || miniState.ans[id]) return;
+      var picks = [];
+      Array.prototype.forEach.call(app.querySelectorAll('.mq-o.sel'), function (x) { if (x.dataset.id === id) picks.push(x.dataset.k); });
+      if (!picks.length) { toast('先选至少一项再提交'); return; }
+      miniState.ans[id] = picks; miniPaint(q, picks);
+    };
+  });
+  var nw = document.getElementById('miniNew'); if (nw) nw.onclick = function () { studyPage(); };
+}
+
+function studyFallbackHTML(qs) {
+  var types = ALL_TYPES.filter(function (k) { return qs.some(function (q) { return q.type === k; }); })
+    .map(function (k) { return typeName(k) + ' ' + qs.filter(function (q) { return q.type === k; }).length; }).join(' · ');
+  return '<div class="study-empty"><div class="se-t">这个专题还没有讲义</div>' +
+    '<div class="muted small">先按题目过一遍：' + types + '。下方「本章自测」是随机抽的 3 道客观题，练完可以回到专题练习做全套。' +
+    '如果愿意补讲义，在 <b>data/study/' + esc(curId()) + '.json</b> 里加上这个专题即可，页面会自动渲染。</div></div>' +
+    '<div style="margin-top:12px">' + qs.slice(0, 6).map(function (q, i) {
+      return '<details class="list-item"><summary>第 ' + (i + 1) + ' 题 · ' + typeName(q.type) + ' · ' + esc(String(q.stem || '').slice(0, 42)) + '</summary>' +
+        stemHTML(q, 'stem-sm') + answerPanelHTML(q) + '</details>';
+    }).join('') + '</div>' +
+    (qs.length > 6 ? '<div class="muted small" style="margin-top:8px">这里只列前 6 题，完整练习用下面的「练习本章全部 ' + qs.length + ' 题」。</div>' : '');
+}
+
+function studyPage() {
+  var b = curBank(); if (!b) { app.innerHTML = noBank(); return; }
+  var chs = studyChapters();
+  if (!chs.length) { app.innerHTML = emptyCard('这个题库还没有题目', '<a class="btn" href="#/home">返回首页</a>'); return; }
+  var data = studyOf(), ss = studyState();
+  var keys = chs.map(function (c) { return c.key; });
+  var key = keys.indexOf(ss.ch) >= 0 ? ss.ch : keys[0];
+  ss.ch = key;
+  var idx = keys.indexOf(key), chap = chapterOf(data, key);
+  var doneN = 0; keys.forEach(function (k) { if (ss.done[k]) doneN++; });
+  var qs = questions().filter(function (q) { return q.topic === key; });
+  var meta = chap || null;
+
+  app.innerHTML = '<div class="study-wrap">' +
+    '<aside class="study-nav card">' +
+      '<div class="snav-title">学习进度</div><div class="snav-count">' + doneN + ' / ' + keys.length + ' 专题</div>' +
+      '<div class="progress"><i style="width:' + Math.round(doneN / keys.length * 100) + '%"></i></div>' +
+      '<div class="snav-chapters">' + chs.map(function (c, i) {
+        return '<button class="snav-ch' + (c.key === key ? ' on' : '') + (ss.done[c.key] ? ' done' : '') + '" data-ch="' + esc(c.key) + '">' +
+          '<span class="n">' + (i + 1) + '</span><span>' + esc(c.key) + '</span><span class="ok">✓</span></button>';
+      }).join('') + '</div>' +
+      '<div class="snav-hint">读完一个专题点「标记已学完」，进度记在本机，也会跟着备份文件走。</div>' +
+    '</aside>' +
+    '<div class="study-main">' +
+      '<article class="card">' +
+        '<div class="study-kicker">' + (meta && meta.kicker ? esc(meta.kicker) : '专题 ' + (idx + 1) + ' / ' + keys.length) + '</div>' +
+        '<h1 class="study-h1">' + esc(key) + '</h1>' +
+        '<p class="study-lead">' + esc(meta && meta.lead ? meta.lead : (chs[idx].title || '这个专题共 ' + qs.length + ' 题，先看要点，再做自测。')) + '</p>' +
+        '<div class="study-meta"><span>题目 ' + qs.length + '</span>' + (meta && meta.terms ? '<span>术语 ' + meta.terms.length + '</span>' : '') +
+          (meta && meta.map ? '<span>思维导图 1 张</span>' : '') + (ss.done[key] ? '<span class="on">已标记学完</span>' : '') + '</div>' +
+        (meta && meta.terms && meta.terms.length ? '<div class="terms">' + meta.terms.map(function (t, i) {
+          return '<article class="term' + (i < 2 ? ' open' : '') + '"><button class="term-h"><span class="num">' + String(i + 1).padStart(2, '0') + '</span>' +
+            '<span class="tt">' + esc(t.t) + '</span><span class="arr">▾</span></button>' +
+            '<div class="term-b"><div>' +
+              '<p class="term-def">' + esc(t.d) + '</p>' +
+              (t.p && t.p.length ? '<ul class="term-list">' + t.p.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '') +
+              (t.eg ? '<div class="term-eg"><span class="lb">例证</span>' + esc(t.eg) + '</div>' : '') +
+              (t.tip ? '<p class="term-tip"><b>易错</b> · ' + esc(t.tip) + '</p>' : '') +
+            '</div></div></article>';
+        }).join('') + '</div>' : studyFallbackHTML(qs)) +
+      '</article>' +
+      (meta && meta.map ? '<section class="card mapcard"><div class="maphd"><span class="mt">本章思维导图</span><span class="ms">一眼看清结构</span>' +
+        '<button class="btn small ghost" id="btnBigMap" style="margin-left:auto">查看大图</button></div><div class="mapwrap">' + buildMindmap(meta.map) + '</div></section>' : '') +
+      miniHTML(qs) +
+      '<div class="study-actions"><button class="btn primary" id="btnChapterAll">练习本章全部 ' + qs.length + ' 题</button>' +
+        '<button class="btn' + (ss.done[key] ? ' ghost' : '') + '" id="btnMarkDone">' + (ss.done[key] ? '取消「已学完」' : '标记本章已学完') + '</button>' +
+        '<span class="spacer"></span>' +
+        '<button class="btn small" id="btnPrevCh"' + (idx <= 0 ? ' disabled' : '') + '>上一章</button>' +
+        '<button class="btn small" id="btnNextCh"' + (idx >= keys.length - 1 ? ' disabled' : '') + '>下一章</button></div>' +
+    '</div></div>';
+
+  Array.prototype.forEach.call(app.querySelectorAll('.snav-ch'), function (b) {
+    b.onclick = function () { ss.ch = b.dataset.ch; save(); studyPage(); window.scrollTo(0, 0); };
+  });
+  Array.prototype.forEach.call(app.querySelectorAll('.term-h'), function (h) {
+    h.onclick = function () { h.parentNode.classList.toggle('open'); };
+  });
+  document.getElementById('btnChapterAll').onclick = function () { startPractice('order', qs.map(function (q) { return q.id; }), key); };
+  document.getElementById('btnMarkDone').onclick = function () {
+    if (ss.done[key]) { delete ss.done[key]; toast('已取消「学完」标记'); }
+    else { ss.done[key] = Date.now(); toast('已标记学完，进度 +1'); }
+    save(); studyPage();
+  };
+  var pv = document.getElementById('btnPrevCh'); if (pv) pv.onclick = function () { ss.ch = keys[idx - 1]; save(); studyPage(); window.scrollTo(0, 0); };
+  var nx = document.getElementById('btnNextCh'); if (nx) nx.onclick = function () { ss.ch = keys[idx + 1]; save(); studyPage(); window.scrollTo(0, 0); };
+  var bm = document.getElementById('btnBigMap');
+  if (bm) bm.onclick = function () {
+    openModal('<h3 style="margin-top:0">' + esc(key) + '｜知识结构</h3><div class="mapwrap" style="padding:0">' + buildMindmap(meta.map) + '</div>' +
+      '<div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="mMapClose">关闭</button></div>');
+    document.getElementById('mMapClose').onclick = closeModal;
+  };
+  wireMini();
+}
+
 /* ===================== 题库切换、路由、快捷键、启动 ===================== */
 function renderBankSelect() {
   var sel = document.getElementById('bankSelect');
   sel.innerHTML = banks().map(function (b) { return '<option value="' + b.id + '" ' + (b.id === curId() ? 'selected' : '') + '>' + esc(bankName(b)) + '</option>'; }).join('');
 }
 document.getElementById('bankSelect').addEventListener('change', function (e) { S.current = e.target.value; save(); reciteTopic = ''; location.hash = '#/home'; home(); });
-var routes = { home: home, practice: practice, exam: exam, wrong: function () { listPage('wrong'); }, fav: function () { listPage('fav'); }, recite: recitePage, manage: managePage };
+var routes = { home: home, study: studyPage, practice: practice, exam: exam, wrong: function () { listPage('wrong'); }, fav: function () { listPage('fav'); }, recite: recitePage, manage: managePage };
 function router() {
   clearInterval(timerId); closeModal();
   var h = decodeURIComponent(location.hash || '#/home').replace('#/', '');
@@ -986,6 +1259,8 @@ function boot() {
   S = local || newState();
   if (!local) migrateLegacy();
   if (!bank(S.current)) S.current = banks()[0] ? banks()[0].id : '';
+  ensureTheme();
+  var btnTheme = document.getElementById('btnTheme'); if (btnTheme) btnTheme.onclick = openTheme;
   renderBankSelect(); updateSaveState(); router();          // 先渲染，绝不让浏览器数据库拖住首屏
   save();
   // 本地存储没有数据时，再从 IndexedDB 找找回；并让 IndexedDB 成为第二份镜像
@@ -997,11 +1272,16 @@ function boot() {
         if (!p) return;
         S = Object.assign(newState(), p);
         if (!bank(S.current)) S.current = banks()[0] ? banks()[0].id : '';
+        ensureTheme();
         renderBankSelect(); updateSaveState(); router(); save(); toast('已从浏览器数据库恢复上次的数据');
       });
     }
     if (db) idbPut(db, JSON.stringify(S));
   });
+  try {
+    var mq = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+    if (mq && mq.addEventListener) mq.addEventListener('change', function () { if (themeOf().mode === 'auto') applyTheme(themeOf()); });
+  } catch (e) { }
 }
 boot();
 })();
