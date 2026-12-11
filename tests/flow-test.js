@@ -95,7 +95,7 @@ globalThis.document = {
   addEventListener(t, f) { handlers['doc:' + t] = f; },
 };
 globalThis.window = { addEventListener(t, f) { handlers['win:' + t] = f; }, scrollTo() {}, QUIZ_BANKS: [] };
-globalThis.location = { _h: '#/home', get hash() { return this._h; }, set hash(v) { this._h = v; if (handlers['win:hashchange']) handlers['win:hashchange'](); } };
+globalThis.location = { _h: '#/home', get hash() { return this._h; }, set hash(v) { if (this._h === v) return; this._h = v; if (handlers['win:hashchange']) handlers['win:hashchange'](); } };
 globalThis.confirm = () => true; globalThis.alert = () => {};
 globalThis.indexedDB = undefined;
 const URL = { createObjectURL: () => '', revokeObjectURL() {} }; globalThis.URL = URL; globalThis.Blob = class { };
@@ -110,7 +110,8 @@ const key = k => handlers['doc:keydown']({ key: k, target: { tagName: 'BODY' }, 
 const T = () => globalThis.__T;
 const S = () => T().getS();
 const tick = () => new Promise(r => setTimeout(r, 20));
-function go(h) { location.hash = h; }
+// 与浏览器一致：hash 相同不触发 hashchange；但 go() 表示“主动导航”，同页也强制重绘
+function go(h) { if (location.hash === h) { location._h = h; if (handlers['win:hashchange']) handlers['win:hashchange'](); } else location.hash = h; }
 function setSession(ids, mode) { const st = T().bankState(S().current); st.session = { mode: mode || 'order', topic: '', ids, i: 0, results: {}, startAt: Date.now() }; }
 
 (async () => {
@@ -183,6 +184,10 @@ function setSession(ids, mode) { const st = T().bankState(S().current); st.sessi
   key('Enter');
   check('练习完成显示结果页', app().includes('本次练习完成') && app().includes('本轮错题（1）'));
   check('完成页提供重做本轮错题', app().includes('重做本轮错题'));
+  // 结果页“重做本轮错题”：hash 仍是 #/practice，必须自己重绘，不能点了没反应
+  els.btnRedoWrong.click();
+  check('结果页重做本轮错题立即开练', app().includes('第 1 / 1 题') && !app().includes('本次练习完成'), app().slice(0, 120));
+  check('重做错题模式为 wrong', S().banks.shigang.session.mode === 'wrong' && S().banks.shigang.session.ids.length === 1, JSON.stringify(S().banks.shigang.session.mode));
   els.btnHome.click();
   check('返回首页后结束会话', S().banks.shigang.session === null && location.hash === '#/home');
 

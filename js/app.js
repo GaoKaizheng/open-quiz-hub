@@ -235,7 +235,9 @@ function resultHTML(ok, extra) {
 function startPractice(mode, ids, topic) {
   if (!ids.length) { toast('没有可练习的题目'); return; }
   curState().session = { mode: mode, topic: topic || '', ids: ids, i: 0, results: {}, startAt: Date.now() };
-  save(); location.hash = '#/practice';
+  save();
+  // 已经停在练习页（例如结果页点“重做本轮错题”）时 hash 不变，不会触发 hashchange，必须自己重绘
+  if (location.hash === '#/practice') practice(); else location.hash = '#/practice';
 }
 function remindExportIfNeeded() {
   if (persisted()) return;
