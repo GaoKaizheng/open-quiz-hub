@@ -411,6 +411,8 @@ print("Hello")
   check('学习通题库单选 46 多选 24', xx.filter(q => q.type === 'single').length === 46 && xx.filter(q => q.type === 'multi').length === 24,
     xx.filter(q => q.type === 'single').length + '/' + xx.filter(q => q.type === 'multi').length);
   check('学习通题号与公安题库不重复', xx.every(q => ga.every(g => g.id !== q.id)));
+  check('学习通题库每题都有解析', xx.every(q => q.analysis && q.analysis.length >= 10), xx.filter(q => !q.analysis).map(q => q.id).join(','));
+  check('学习通 AI 补写的解析有标记', xx.filter(q => q.analysisAI).length === 60, xx.filter(q => q.analysisAI).length);
   go('#/topic/' + encodeURIComponent('第 1 套'));
   check('学习通专题页显示单选与多选', app().includes('第 1 套') && app().includes('单选') && app().includes('多选'), app().slice(0, 200));
   S().banks['gongan-xxt'].session = null;
