@@ -100,7 +100,7 @@ globalThis.confirm = () => true; globalThis.alert = () => {};
 globalThis.indexedDB = undefined;
 const URL = { createObjectURL: () => '', revokeObjectURL() {} }; globalThis.URL = URL; globalThis.Blob = class { };
 
-for (const f of ['bank-shigang.js', 'bank-python.js', 'bank-gongan.js', 'study-gongan.js']) new Function(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'))();
+for (const f of ['bank-shigang.js', 'bank-python.js', 'bank-gongan.js', 'bank-gongan-xxt.js', 'study-gongan.js']) new Function(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'))();
 
 const results = [];
 function check(name, cond, extra) { results.push([cond ? 'PASS' : 'FAIL', name, cond ? '' : String(extra === undefined ? '' : extra)]); }
@@ -122,7 +122,7 @@ function setSession(ids, mode) { const st = T().bankState(S().current); st.sessi
   check('启动后状态已建立', !!S() && S().v === 2);
   check('首页渲染题库名与 180 题', app().includes('中国近现代史纲要') && app().includes('共 180 题'), app().slice(0, 200));
   check('首页渲染 12 个专题卡片', (app().match(/class="card tcard"/g) || []).length === 12);
-  check('题库下拉包含三个题库', (els.bankSelect._h.match(/<option/g) || []).length === 3);
+  check('题库下拉包含四个题库', (els.bankSelect._h.match(/<option/g) || []).length === 4, els.bankSelect._h);
   check('顶栏显示保存状态', els.saveState._h.includes('数据已保存在本机'), els.saveState._h);
   check('localStorage 写入主存储与镜像', !!store['quiz-hub-v2'] && !!store['quiz-hub-v2-mirror']);
   check('无做题记录时显示备份提示', app().includes('还没有这个题库的做题记录'));
@@ -378,7 +378,7 @@ print("Hello")
   // 新建题库
   go('#/manage'); els.app.querySelectorAll('[data-tab]').find(t => t.dataset.tab === 'banks').click();
   values.newBankName = '测试题库'; els.btnNewBank.onclick();
-  check('新建空题库并切换', S().userBanks.length === 1 && S().current === S().userBanks[0].id && (els.bankSelect._h.match(/<option/g) || []).length === 4);
+  check('新建空题库并切换', S().userBanks.length === 1 && S().current === S().userBanks[0].id && (els.bankSelect._h.match(/<option/g) || []).length === 5, (els.bankSelect._h.match(/<option/g) || []).length);
   go('#/home');
   check('空题库首页提示', app().includes('当前没有题库') || app().includes('共 0 题'), app().slice(0, 120));
   go('#/manage'); els.app.querySelectorAll('[data-tab]').find(t => t.dataset.tab === 'banks').click();
@@ -401,6 +401,20 @@ print("Hello")
   setSession(['GA-C01']); go('#/practice');
   check('案例题渲染案情与设问', app().includes('帕尔默') && app().includes('（3）'), app().slice(0, 300));
   S().banks.gongan.session = null;
+
+  // 10.6 公安法制基础学习通（7 套练习，独立题库）
+  T().setBank('gongan-xxt'); go('#/home');
+  check('首页为公安法制基础学习通', app().includes('公安法制基础学习通') && app().includes('共 70 题'), app().slice(0, 160));
+  check('学习通题库 7 套专题', (app().match(/class="card tcard"/g) || []).length === 7, (app().match(/class="card tcard"/g) || []).length);
+  const xx = T().questions();
+  check('学习通题库只有单选与多选', xx.every(q => q.type === 'single' || q.type === 'multi'), xx.map(q => q.type).filter(t => t !== 'single' && t !== 'multi').join(','));
+  check('学习通题库单选 46 多选 24', xx.filter(q => q.type === 'single').length === 46 && xx.filter(q => q.type === 'multi').length === 24,
+    xx.filter(q => q.type === 'single').length + '/' + xx.filter(q => q.type === 'multi').length);
+  check('学习通题号与公安题库不重复', xx.every(q => ga.every(g => g.id !== q.id)));
+  go('#/topic/' + encodeURIComponent('第 1 套'));
+  check('学习通专题页显示单选与多选', app().includes('第 1 套') && app().includes('单选') && app().includes('多选'), app().slice(0, 200));
+  S().banks['gongan-xxt'].session = null;
+  T().setBank('gongan'); T().save();
 
   // 题型组筛选：随机练习只选大题类
   go('#/home'); els.btnRandom.click();
