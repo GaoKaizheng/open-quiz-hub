@@ -100,7 +100,7 @@ globalThis.confirm = () => true; globalThis.alert = () => {};
 globalThis.indexedDB = undefined;
 const URL = { createObjectURL: () => '', revokeObjectURL() {} }; globalThis.URL = URL; globalThis.Blob = class { };
 
-for (const f of ['bank-shigang.js', 'bank-python.js', 'bank-gongan.js', 'bank-gongan-xxt.js', 'study-gongan.js']) new Function(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'))();
+for (const f of ['bank-shigang.js', 'bank-python.js', 'bank-gongan.js', 'bank-gongan-xxt.js', 'bank-xinli.js', 'study-gongan.js']) new Function(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'))();
 
 const results = [];
 function check(name, cond, extra) { results.push([cond ? 'PASS' : 'FAIL', name, cond ? '' : String(extra === undefined ? '' : extra)]); }
@@ -122,7 +122,7 @@ function setSession(ids, mode) { const st = T().bankState(S().current); st.sessi
   check('启动后状态已建立', !!S() && S().v === 2);
   check('首页渲染题库名与 180 题', app().includes('中国近现代史纲要') && app().includes('共 180 题'), app().slice(0, 200));
   check('首页渲染 12 个专题卡片', (app().match(/class="card tcard"/g) || []).length === 12);
-  check('题库下拉包含四个题库', (els.bankSelect._h.match(/<option/g) || []).length === 4, els.bankSelect._h);
+  check('题库下拉包含五个题库', (els.bankSelect._h.match(/<option/g) || []).length === 5, els.bankSelect._h);
   check('顶栏显示保存状态', els.saveState._h.includes('数据已保存在本机'), els.saveState._h);
   check('localStorage 写入主存储与镜像', !!store['quiz-hub-v2'] && !!store['quiz-hub-v2-mirror']);
   check('无做题记录时显示备份提示', app().includes('还没有这个题库的做题记录'));
@@ -378,7 +378,7 @@ print("Hello")
   // 新建题库
   go('#/manage'); els.app.querySelectorAll('[data-tab]').find(t => t.dataset.tab === 'banks').click();
   values.newBankName = '测试题库'; els.btnNewBank.onclick();
-  check('新建空题库并切换', S().userBanks.length === 1 && S().current === S().userBanks[0].id && (els.bankSelect._h.match(/<option/g) || []).length === 5, (els.bankSelect._h.match(/<option/g) || []).length);
+  check('新建空题库并切换', S().userBanks.length === 1 && S().current === S().userBanks[0].id && (els.bankSelect._h.match(/<option/g) || []).length === 6, (els.bankSelect._h.match(/<option/g) || []).length);
   go('#/home');
   check('空题库首页提示', app().includes('当前没有题库') || app().includes('共 0 题'), app().slice(0, 120));
   go('#/manage'); els.app.querySelectorAll('[data-tab]').find(t => t.dataset.tab === 'banks').click();
@@ -416,6 +416,23 @@ print("Hello")
   go('#/topic/' + encodeURIComponent('第 1 套'));
   check('学习通专题页显示单选与多选', app().includes('第 1 套') && app().includes('单选') && app().includes('多选'), app().slice(0, 200));
   S().banks['gongan-xxt'].session = null;
+
+  // 10.7 大学心理学客观题（35 单选 + 39 多选，红色标注答案）
+  T().setBank('xinli'); go('#/home');
+  check('首页为大学心理学客观题', app().includes('大学心理学客观题') && app().includes('共 74 题'), app().slice(0, 160));
+  check('心理学题库两个专题', (app().match(/class="card tcard"/g) || []).length === 2, (app().match(/class="card tcard"/g) || []).length);
+  const xl = T().questions();
+  check('心理学题库只有单选与多选', xl.every(q => q.type === 'single' || q.type === 'multi'), xl.map(q => q.type).filter(t => t !== 'single' && t !== 'multi').join(','));
+  check('心理学题库单选 35 多选 39', xl.filter(q => q.type === 'single').length === 35 && xl.filter(q => q.type === 'multi').length === 39,
+    xl.filter(q => q.type === 'single').length + '/' + xl.filter(q => q.type === 'multi').length);
+  check('心理学题号均为 XL 前缀且不与其他库冲突', xl.every(q => /^XL-[SM]\d{2}$/.test(q.id)) && xl.every(q => ga.every(g => g.id !== q.id)));
+  const xlM02 = T().byId('XL-M02');
+  check('心理学支持 6 选项多选题', xlM02 && xlM02.options.length === 6 && xlM02.answer.join('') === 'ABDEF', JSON.stringify(xlM02 && [xlM02.options.length, xlM02.answer]));
+  check('心理学每题答案合法', xl.every(q => q.answer.length >= 1 && q.answer.every(a => a.charCodeAt(0) - 65 < q.options.length) &&
+    (q.type === 'multi' ? q.answer.length >= 2 : q.answer.length === 1)), xl.filter(q => !q.answer.length).map(q => q.id).join(','));
+  go('#/topic/' + encodeURIComponent('多选题'));
+  check('心理学专题页显示多选统计', app().includes('多选题') && app().includes('39'), app().slice(0, 200));
+  S().banks.xinli.session = null;
   T().setBank('gongan'); T().save();
 
   // 题型组筛选：随机练习只选大题类
