@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const appSrc = fs.readFileSync(path.join(ROOT, 'js', 'app.js'), 'utf8').replace(/\nboot\(\);\s*\}\)\(\);\s*$/, `
-globalThis.__T = { parseImport, questions, byId, bankState, recordResult, getS: () => S, setS: v => { S = v; }, setBank: id => { S.current = id; }, save };
+globalThis.__T = { parseImport, questions, byId, bankState, recordResult, migrateState, questionFingerprint, buildLocalPack, mergeLocalPack, getS: () => S, setS: v => { S = v; }, setBank: id => { S.current = id; }, save };
 boot();
 })();
 `);
@@ -119,7 +119,7 @@ function setSession(ids, mode) { const st = T().bankState(S().current); st.sessi
   await tick();
 
   // 1. 启动与首页
-  check('启动后状态已建立', !!S() && S().v === 2);
+  check('启动后状态已建立', !!S() && S().v === 3);
   check('首页渲染题库名与 180 题', app().includes('中国近现代史纲要') && app().includes('共 180 题'), app().slice(0, 200));
   check('首页渲染 12 个专题卡片', (app().match(/class="card tcard"/g) || []).length === 12);
   check('题库下拉包含六个题库', (els.bankSelect._h.match(/<option/g) || []).length === 6, els.bankSelect._h);
@@ -360,8 +360,11 @@ print("Hello")
   values.impText = sample; values.impNewTopic = ''; values.impTopic = '作业一'; values.impType = 'single';
   document.getElementById('btnPreview').onclick();
   check('预览解析结果', document.getElementById('impInfo').textContent.includes('识别到 10 题'));
+  const skipDupEl = document.getElementById('impSkipDup');
+  skipDupEl._explicit = true;
+  skipDupEl.checked = false;
   document.getElementById('btnImport').onclick();
-  check('导入后自定义题目 10 题', S().banks.python.custom.length === 10 && tab().includes('测试单选题'));
+  check('关闭重复跳过后导入自定义题目 10 题', S().banks.python.custom.length === 10 && tab().includes('测试单选题'), JSON.stringify({ n: S().banks.python.custom.length, has: tab().includes('测试单选题') }));
   // 编辑内置题
   const ed = els.tabBody.querySelectorAll('[data-edit]')[0]; const edId = ed.dataset.edit; ed.click();
   check('编辑页打开', tab().includes('编辑题目') && tab().includes('id="eStem"'));
@@ -521,6 +524,48 @@ print("Hello")
   check('重新启动后自定义题、修改、收藏保留', S2.banks.python.custom.length === before.custom && Object.keys(S2.banks.python.overrides).length === before.ov && Object.keys(S2.banks.shigang.fav).length === before.fav);
   go('#/home'); await tick();
   check('重新启动后题库选择恢复', S2.current === 'python' && app().includes('Python 程序设计') && /共 \d+ 题/.test(app()), S2.current);
+
+  // 11.5 状态迁移、错题归档、题目包合并与去重
+  const migrated = T().migrateState({
+    v: 2, current: 'shigang',
+    banks: { shigang: { stats: { OLD1: { d: 3, c: 1 } }, wrong: { OLD1: { streak: 1, at: 100 } } } }
+  });
+  check('v2 状态自动迁移到 v3 并补全字段', migrated && migrated.v === 3 && migrated.banks.shigang.mastered && Array.isArray(migrated.banks.shigang.custom), JSON.stringify(migrated && migrated.v));
+  check('旧错题根据累计答题记录补全累计错误次数', migrated.banks.shigang.wrong.OLD1.wrongCount === 1 && migrated.banks.shigang.wrong.OLD1.totalWrongCount === 2, JSON.stringify(migrated.banks.shigang.wrong.OLD1));
+
+  T().setBank('shigang');
+  T().recordResult({ id: 'TEST-MASTER-001' }, false);
+  T().recordResult({ id: 'TEST-MASTER-001' }, true);
+  T().recordResult({ id: 'TEST-MASTER-001' }, true);
+  const mst = S().banks.shigang;
+  check('连续答对两次后写入已掌握归档', !mst.wrong['TEST-MASTER-001'] && mst.mastered['TEST-MASTER-001'] && mst.mastered['TEST-MASTER-001'].wrongCount === 1 && mst.mastered['TEST-MASTER-001'].correctStreak === 2, JSON.stringify(mst.mastered['TEST-MASTER-001']));
+  T().recordResult({ id: 'TEST-MASTER-001' }, false);
+  check('掌握后再次答错会重新进入错题本并累计次数', !!mst.wrong['TEST-MASTER-001'] && mst.wrong['TEST-MASTER-001'].totalWrongCount === 2, JSON.stringify(mst.wrong['TEST-MASTER-001']));
+  T().recordResult({ id: 'TEST-MASTER-001' }, true);
+  T().recordResult({ id: 'TEST-MASTER-001' }, true);
+  check('再次掌握后保留累计错误与复发次数', !mst.wrong['TEST-MASTER-001'] && mst.mastered['TEST-MASTER-001'].totalWrongCount === 2 && mst.mastered['TEST-MASTER-001'].relapseCount === 1, JSON.stringify(mst.mastered['TEST-MASTER-001']));
+
+  const fpA = T().questionFingerprint({ type: 'single', stem: '测试指纹题？', options: ['甲', '乙'], answer: ['A'] });
+  const fpB = T().questionFingerprint({ type: 'single', stem: '测试指纹题', options: ['甲 ', '乙'], answer: ['A'] });
+  const fpC = T().questionFingerprint({ type: 'single', stem: '测试指纹题？', options: ['甲', '乙'], answer: ['B'] });
+  check('题目指纹忽略空白和句末标点', !!fpA && fpA === fpB);
+  check('答案不同不判定为同一题', fpA !== fpC);
+
+  const localPack = {
+    format: 'local-questions',
+    banks: [{
+      kind: 'user', id: 'test-local-pack', name: '测试题目包', topics: [{ name: '测试专题' }],
+      questions: [
+        { id: 'LP1', topic: '测试专题', type: 'single', stem: '本地导入题一', options: ['甲', '乙'], answer: ['A'] },
+        { id: 'LP2', topic: '测试专题', type: 'single', stem: '本地导入题一', options: ['甲', '乙'], answer: ['A'] }
+      ]
+    }]
+  };
+  const report1 = T().mergeLocalPack(localPack);
+  check('题目包首次导入时批内重复只保留一题', report1.createdBanks === 1 && report1.added === 1 && report1.skipped === 1, JSON.stringify(report1));
+  const report2 = T().mergeLocalPack(localPack);
+  check('同一题目包再次合并时全部跳过', report2.added === 0 && report2.skipped === 2, JSON.stringify(report2));
+  T().save();
 
   // 12. 存储不可用时的提示
   for (const k in els) delete els[k]; localStorage.setItem = () => { throw new Error('x'); };

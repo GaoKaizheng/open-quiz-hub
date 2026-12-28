@@ -3,7 +3,8 @@
 'use strict';
 
 /* ===================== 常量与工具 ===================== */
-var VERSION = 2;
+var VERSION = 3;
+var SUPPORTED_STATE_VERSIONS = [2, 3];
 var KEY = 'quiz-hub-v2', MIRROR = 'quiz-hub-v2-mirror', LEGACY_KEY = 'xdst-quiz-v1';
 var IDB_NAME = 'quiz-hub', IDB_STORE = 'kv', IDB_KEY = 'state';
 var LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
@@ -46,6 +47,7 @@ function sameSet(a, b) { return [].concat(a).sort().join('') === [].concat(b).so
 function shuffle(arr) { var a = arr.slice(); for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
 function fmtTime(secs) { return Math.floor(secs / 60) + '分' + (secs % 60) + '秒'; }
 function fmtClock(ts) { var d = new Date(ts); return ('' + d.getHours()).padStart(2, '0') + ':' + ('' + d.getMinutes()).padStart(2, '0'); }
+function fmtDate(ts) { var d = new Date(ts); if (!ts || isNaN(d.getTime())) return ''; return d.getFullYear() + '-' + ('' + (d.getMonth() + 1)).padStart(2, '0') + '-' + ('' + d.getDate()).padStart(2, '0'); }
 function normText(s) {
   return String(s == null ? '' : s).toLowerCase().replace(/\s+/g, '')
     .replace(/（/g, '(').replace(/）/g, ')').replace(/，/g, ',').replace(/：/g, ':').replace(/；/g, ';')
@@ -68,7 +70,7 @@ var reciteRevealed = {};
 function newState() {
   return { v: VERSION, current: BUILTIN_BANKS[0] ? BUILTIN_BANKS[0].id : '', banks: {}, userBanks: [], bankNames: {}, lastSaved: 0, ui: { reciteHide: false, theme: null } };
 }
-function newBankState() { return { custom: [], overrides: {}, deleted: {}, fav: {}, wrong: {}, stats: {}, drafts: {}, session: null, exam: null, study: { ch: '', done: {} } }; }
+function newBankState() { return { custom: [], overrides: {}, deleted: {}, fav: {}, wrong: {}, mastered: {}, stats: {}, drafts: {}, session: null, exam: null, study: { ch: '', done: {} } }; }
 function banks() { return BUILTIN_BANKS.concat(S.userBanks); }
 function bank(id) { for (var i = 0; i < banks().length; i++) if (banks()[i].id === id) return banks()[i]; return null; }
 function bankName(b) { return S.bankNames[b.id] || b.name; }
@@ -132,17 +134,86 @@ function topicProgress(list) {
 }
 function recordResult(q, ok) {
   var st = curState();
+  var now = Date.now();
   var s = st.stats[q.id] || { d: 0, c: 0, last: '' };
-  s.d += 1; if (ok) s.c += 1; s.last = ok ? 'ok' : 'bad'; s.at = Date.now();
+  s.d += 1; if (ok) s.c += 1; s.last = ok ? 'ok' : 'bad'; s.at = now;
   st.stats[q.id] = s;
-  if (!ok) st.wrong[q.id] = { streak: 0, at: Date.now() };
-  else if (st.wrong[q.id]) { st.wrong[q.id].streak += 1; if (st.wrong[q.id].streak >= WRONG_TARGET) delete st.wrong[q.id]; }
+  if (!ok) {
+    var prev = st.wrong[q.id] || {};
+    var masteredBefore = st.mastered[q.id] || {};
+    var previousTotal = Number(prev.totalWrongCount) || Number(masteredBefore.totalWrongCount) || Number(masteredBefore.wrongCount) || 0;
+    st.wrong[q.id] = {
+      streak: 0,
+      at: now,
+      firstAt: prev.firstAt || prev.at || now,
+      wrongCount: (Number(prev.wrongCount) || 0) + 1,
+      totalWrongCount: previousTotal + 1
+    };
+    if (st.mastered[q.id]) {
+      st.mastered[q.id].relapseCount = (Number(st.mastered[q.id].relapseCount) || 0) + 1;
+      st.mastered[q.id].lastWrongAt = now;
+    }
+  } else if (st.wrong[q.id]) {
+    var w = st.wrong[q.id];
+    w.streak = (Number(w.streak) || 0) + 1;
+    if (w.streak >= WRONG_TARGET) {
+      st.mastered[q.id] = {
+        masteredAt: now,
+        firstWrongAt: w.firstAt || w.at || null,
+        lastWrongAt: w.at || null,
+        wrongCount: Number(w.wrongCount) || 1,
+        totalWrongCount: Number(w.totalWrongCount) || Number(w.wrongCount) || 1,
+        correctStreak: w.streak,
+        totalAnswers: s.d,
+        correctAnswers: s.c,
+        relapseCount: st.mastered[q.id] ? (Number(st.mastered[q.id].relapseCount) || 0) : 0
+      };
+      delete st.wrong[q.id];
+    }
+  }
   save();
 }
 
 /* ===================== 存储：本地存储 + 镜像 + IndexedDB ===================== */
 function probeStorage() { try { localStorage.setItem(KEY + '-probe', '1'); localStorage.removeItem(KEY + '-probe'); return true; } catch (e) { return false; } }
-function parseState(raw) { try { var o = JSON.parse(raw); if (o && o.v === VERSION && o.banks) return o; } catch (e) { } return null; }
+function isPlainObject(o) { return !!o && typeof o === 'object' && !Array.isArray(o); }
+function asArray(v) { return Array.isArray(v) ? v : []; }
+function normalizeBankState(raw) {
+  var b = Object.assign(newBankState(), isPlainObject(raw) ? raw : {});
+  ['custom'].forEach(function (k) { b[k] = asArray(b[k]); });
+  ['overrides', 'deleted', 'fav', 'wrong', 'mastered', 'stats', 'drafts'].forEach(function (k) {
+    b[k] = isPlainObject(b[k]) ? b[k] : {};
+  });
+  Object.keys(b.wrong).forEach(function (id) {
+    var w = isPlainObject(b.wrong[id]) ? b.wrong[id] : {};
+    var stat = isPlainObject(b.stats[id]) ? b.stats[id] : {};
+    var statWrong = Math.max(0, (Number(stat.d) || 0) - (Number(stat.c) || 0));
+    var cycleWrong = Math.max(1, Number(w.wrongCount) || 1);
+    b.wrong[id] = {
+      streak: Math.max(0, Number(w.streak) || 0),
+      at: Number(w.at) || 0,
+      firstAt: Number(w.firstAt) || Number(w.at) || 0,
+      wrongCount: cycleWrong,
+      totalWrongCount: Math.max(cycleWrong, Number(w.totalWrongCount) || 0, statWrong)
+    };
+  });
+  if (!isPlainObject(b.study)) b.study = { ch: '', done: {} };
+  if (!isPlainObject(b.study.done)) b.study.done = {};
+  return b;
+}
+function migrateState(o) {
+  if (!isPlainObject(o) || !isPlainObject(o.banks) || SUPPORTED_STATE_VERSIONS.indexOf(o.v) < 0) return null;
+  var n = Object.assign(newState(), o);
+  n.v = VERSION;
+  n.userBanks = asArray(n.userBanks);
+  n.bankNames = isPlainObject(n.bankNames) ? n.bankNames : {};
+  n.banks = {};
+  Object.keys(o.banks).forEach(function (id) { n.banks[id] = normalizeBankState(o.banks[id]); });
+  if (!isPlainObject(n.ui)) n.ui = { reciteHide: false, theme: null };
+  if (typeof n.ui.reciteHide !== 'boolean') n.ui.reciteHide = false;
+  return n;
+}
+function parseState(raw) { try { return migrateState(JSON.parse(raw)); } catch (e) { } return null; }
 function loadState() {
   var o = null;
   try { o = parseState(localStorage.getItem(KEY)); } catch (e) { }
@@ -246,6 +317,147 @@ function remindExportIfNeeded() {
   document.getElementById('mExport').onclick = function () { exportAll(); closeModal(); };
 }
 function exportAll() { download('刷题备份_' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify({ app: 'quiz-hub', format: 'backup', version: VERSION, exportedAt: new Date().toISOString(), data: S }, null, 1)); toast('备份文件已导出'); }
+
+/* ===================== 本地题目包：与做题记录分离 ===================== */
+function fingerprintText(s) {
+  return normText(s).replace(/[\s?？!！。．.,，、:：;；()（）\[\]【】{}"'“”‘’\-_]/g, '');
+}
+function questionFingerprint(q) {
+  if (!isPlainObject(q)) return '';
+  var parts = [q.type || '', fingerprintText(q.stem || q.title || '')];
+  if (q.type === 'code') {
+    parts.push(fingerprintText(asArray(q.desc).join(' ')));
+    parts.push(fingerprintText(q.refCode || ''));
+  } else {
+    if (Array.isArray(q.options)) parts.push(q.options.map(fingerprintText).join('|'));
+    if (q.type === 'judge') parts.push(q.answer === 'T' ? 'T' : 'F');
+    else if (Array.isArray(q.answer)) parts.push(q.answer.slice().sort().join(','));
+    else parts.push(fingerprintText(q.answerText || q.answer || ''));
+  }
+  return parts.join('#');
+}
+function buildLocalPack(bid) {
+  var banksOut = [];
+  S.userBanks.forEach(function (b) {
+    if (bid && b.id !== bid) return;
+    banksOut.push({ kind: 'user', id: b.id, name: bankName(b), subtitle: b.subtitle || '', topics: asArray(b.topics), questions: asArray(b.questions) });
+  });
+  BUILTIN_BANKS.forEach(function (b) {
+    if (bid && b.id !== bid) return;
+    var st = S.banks[b.id];
+    if (!st) return;
+    var custom = asArray(st.custom);
+    var overrideIds = Object.keys(st.overrides || {});
+    if (!custom.length && !overrideIds.length) return;
+    banksOut.push({
+      kind: 'builtin-patch',
+      id: b.id,
+      name: b.name,
+      subtitle: b.subtitle || '',
+      topics: asArray(b.topics),
+      custom: custom,
+      overrides: st.overrides || {}
+    });
+  });
+  return { app: 'quiz-hub', format: 'local-questions', version: VERSION, exportedAt: new Date().toISOString(), banks: banksOut };
+}
+function downloadLocalPack(bid) {
+  var pack = buildLocalPack(bid);
+  if (!pack.banks.length) { toast('当前没有可导出的本地新增题或题目修改'); return; }
+  var label = bid ? bankName(bank(bid) || { name: '当前题库' }) : '全部题库';
+  download('本地题目包_' + label.replace(/[\\/:*?"<>|]/g, '_') + '_' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(pack, null, 1));
+  toast('本地题目包已导出（不含做题记录）');
+}
+function prepareLocalQuestion(q) {
+  var nq = Object.assign({}, q);
+  nq.builtin = false;
+  if (!nq.type) nq.type = 'single';
+  if (!nq.topic) nq.topic = '未分类';
+  return nq;
+}
+function syncBankTopics(bank, qs, declaredTopics) {
+  if (!Array.isArray(bank.topics)) bank.topics = [];
+  var names = bank.topics.map(function (t) { return isPlainObject(t) ? t.name : t; });
+  asArray(declaredTopics).forEach(function (t) {
+    var name = isPlainObject(t) ? t.name : t;
+    if (name && names.indexOf(name) < 0) { names.push(name); bank.topics.push(isPlainObject(t) ? t : { name: name, title: '' }); }
+  });
+  asArray(qs).forEach(function (q) {
+    if (q.topic && names.indexOf(q.topic) < 0) { names.push(q.topic); bank.topics.push({ name: q.topic, title: '' }); }
+  });
+}
+function createUserBankFromQuestions(name, subtitle, qs, topics) {
+  var bank = { id: uniqueId('U'), name: name || '导入题库', subtitle: subtitle || '合并导入', topics: [], questions: qs };
+  syncBankTopics(bank, qs, topics);
+  S.userBanks.push(bank);
+  bankState(bank.id);
+  return bank;
+}
+function mergeLocalPack(pack) {
+  if (!isPlainObject(pack) || pack.format !== 'local-questions' || !Array.isArray(pack.banks)) throw new Error('invalid local pack');
+  var report = { createdBanks: 0, added: 0, skipped: 0, overrides: 0, missingBuiltin: 0 };
+  function remember(fps, ids, q) {
+    var fp = questionFingerprint(q);
+    if (fp) fps[fp] = true;
+    if (q.id) ids[q.id] = true;
+  }
+  pack.banks.forEach(function (pb) {
+    if (!isPlainObject(pb)) return;
+    var isPatch = pb.kind === 'builtin-patch' || (!Array.isArray(pb.questions) && (Array.isArray(pb.custom) || isPlainObject(pb.overrides)));
+    if (isPatch) {
+      var target = null;
+      for (var i = 0; i < BUILTIN_BANKS.length; i++) if (BUILTIN_BANKS[i].id === pb.id) { target = BUILTIN_BANKS[i]; break; }
+      if (!target) {
+        var fallbackQs = asArray(pb.custom).concat(Object.keys(isPlainObject(pb.overrides) ? pb.overrides : {}).map(function (id) {
+          return Object.assign({}, pb.overrides[id], { builtin: false });
+        })).map(prepareLocalQuestion);
+        if (fallbackQs.length) { createUserBankFromQuestions((pb.name || pb.id || '原内置题库') + '（导入副本）', pb.subtitle, fallbackQs, pb.topics); report.createdBanks++; }
+        report.missingBuiltin++;
+        return;
+      }
+      var st = bankState(target.id);
+      var fps = {}, ids = {};
+      questions(target.id).forEach(function (q) { remember(fps, ids, q); });
+      asArray(pb.custom).forEach(function (raw) {
+        if (!isPlainObject(raw)) { report.skipped++; return; }
+        var q = prepareLocalQuestion(raw), fp = questionFingerprint(q);
+        if ((q.id && ids[q.id]) || (fp && fps[fp])) { report.skipped++; return; }
+        if (!q.id || ids[q.id]) q.id = uniqueId('C');
+        st.custom.push(q); remember(fps, ids, q); report.added++;
+      });
+      var overrides = isPlainObject(pb.overrides) ? pb.overrides : {};
+      Object.keys(overrides).forEach(function (id) {
+        var orig = null;
+        for (var j = 0; j < target.questions.length; j++) if (target.questions[j].id === id) { orig = target.questions[j]; break; }
+        if (!orig || st.overrides[id] || st.deleted[id] || !isPlainObject(overrides[id])) { report.skipped++; return; }
+        st.overrides[id] = Object.assign({}, overrides[id], { id: id, builtin: true });
+        report.overrides++;
+      });
+      return;
+    }
+    var incoming = asArray(pb.questions).filter(isPlainObject).map(prepareLocalQuestion);
+    if (!incoming.length) return;
+    var ub = null;
+    for (var k = 0; k < S.userBanks.length; k++) {
+      if (S.userBanks[k].id === pb.id || normText(bankName(S.userBanks[k])) === normText(pb.name)) { ub = S.userBanks[k]; break; }
+    }
+    if (!ub) {
+      ub = createUserBankFromQuestions(pb.name || '导入题库', pb.subtitle || '', [], pb.topics);
+      report.createdBanks++;
+    }
+    if (!Array.isArray(ub.questions)) ub.questions = [];
+    syncBankTopics(ub, ub.questions, pb.topics);
+    var ufps = {}, uids = {};
+    ub.questions.forEach(function (q) { remember(ufps, uids, q); });
+    incoming.forEach(function (raw) {
+      var q = prepareLocalQuestion(raw), fp = questionFingerprint(q);
+      if ((q.id && uids[q.id]) || (fp && ufps[fp])) { report.skipped++; return; }
+      if (!q.id || uids[q.id]) q.id = uniqueId('C');
+      ub.questions.push(q); syncBankTopics(ub, [q], []); remember(ufps, uids, q); report.added++;
+    });
+  });
+  return report;
+}
 
 /* ===================== 外观设置 ===================== */
 function setTheme(patch) {
@@ -707,9 +919,21 @@ function listPage(kind) {
   var st = curState(), map = kind === 'wrong' ? st.wrong : st.fav;
   var ids = Object.keys(map).filter(function (id) { return byId(id); });
   var title = kind === 'wrong' ? '错题本' : '收藏题';
+  var masteredHTML = '';
+  if (kind === 'wrong') {
+    var masteredIds = Object.keys(st.mastered || {}).filter(function (id) { return byId(id) && !st.wrong[id]; });
+    if (masteredIds.length) {
+      masteredHTML = '<details class="card" style="margin-top:16px;padding:14px"><summary><b>已掌握归档 ' + masteredIds.length + ' 题</b><span class="muted small">（连续答对 ' + WRONG_TARGET + ' 次后移出，保留错误次数和掌握时间）</span></summary>' +
+        masteredIds.map(function (id) {
+          var q = byId(id), m = st.mastered[id] || {};
+          return '<div class="list-item"><div class="row between small muted"><span>' + esc(q.topic) + ' ' + typeTag(q.type) + ' · 累计答错 ' + (m.totalWrongCount || m.wrongCount || 1) + ' 次' + (m.relapseCount ? ' · 重做后再次掌握' : '') + '</span><span>' + (m.masteredAt ? fmtDate(m.masteredAt) + ' 掌握' : '') + '</span></div>' + stemHTML(q, 'stem-sm') + '</div>';
+        }).join('') + '</details>';
+    }
+  }
   app.innerHTML = '<div class="row between"><h2 class="sec" style="margin:0">' + title + ' <span class="muted small">' + ids.length + ' 题</span></h2><button class="btn primary" id="btnRedo" ' + (ids.length ? '' : 'disabled') + '>' + (kind === 'wrong' ? '重做错题' : '练习收藏题') + '</button></div>' +
-    (kind === 'wrong' ? '<p class="muted small" style="margin:6px 0 16px">练习和模拟考试中答错的题会自动收录；每题<b>连续答对 ' + WRONG_TARGET + ' 次</b>后自动移出，中途答错则重新计数。填空题自评“我答对了”、代码题自评“已掌握”同样计入。</p>' : '<p class="muted small" style="margin:6px 0 16px">答题时点击“☆ 收藏”即可加入；收藏不影响错题本。</p>') +
-    (ids.length ? ids.map(function (id) { var q = byId(id); return '<div class="list-item"><div class="row between small muted"><span>' + esc(q.topic) + ' ' + typeTag(q.type) + (kind === 'wrong' ? ' · 连续答对 ' + map[id].streak + '/' + WRONG_TARGET : '') + '</span><button class="btn small ghost" data-remove="' + id + '">' + (kind === 'wrong' ? '移出错题本' : '取消收藏') + '</button></div>' + stemHTML(q, 'stem-sm') + questionPreview(q) + '</div>'; }).join('') : emptyCard(kind === 'wrong' ? '错题本是空的' : '还没有收藏的题目', kind === 'wrong' ? '继续保持。练习中答错的题会自动出现在这里。' : '答题时点击“☆ 收藏”即可加入。')) +
+    (kind === 'wrong' ? '<p class="muted small" style="margin:6px 0 16px">练习和模拟考试中答错的题会自动收录；之后在任意练习中每题<b>连续答对 ' + WRONG_TARGET + ' 次</b>后自动移出并进入已掌握归档，中途答错则重新计数。填空题自评“我答对了”、代码题自评“已掌握”同样计入。</p>' : '<p class="muted small" style="margin:6px 0 16px">答题时点击“☆ 收藏”即可加入；收藏不影响错题本。</p>') +
+    (ids.length ? ids.map(function (id) { var q = byId(id); return '<div class="list-item"><div class="row between small muted"><span>' + esc(q.topic) + ' ' + typeTag(q.type) + (kind === 'wrong' ? ' · 连续答对 ' + map[id].streak + '/' + WRONG_TARGET + (map[id].wrongCount ? ' · 已错 ' + map[id].wrongCount + ' 次' : '') : '') + '</span><button class="btn small ghost" data-remove="' + id + '">' + (kind === 'wrong' ? '手动移出' : '取消收藏') + '</button></div>' + stemHTML(q, 'stem-sm') + questionPreview(q) + '</div>'; }).join('') : emptyCard(kind === 'wrong' ? '错题本是空的' : '还没有收藏的题目', kind === 'wrong' ? '继续保持。练习中答错的题会自动出现在这里。' : '答题时点击“☆ 收藏”即可加入。')) +
+    masteredHTML +
     '<div class="row" style="margin-top:16px"><a class="btn" href="#/home">返回首页</a></div>';
   document.getElementById('btnRedo').onclick = function () { startPractice(kind, shuffle(ids), ''); };
   Array.prototype.forEach.call(app.querySelectorAll('[data-remove]'), function (b) { b.onclick = function () { delete map[b.dataset.remove]; save(); listPage(kind); }; });
@@ -764,7 +988,7 @@ function renderList(body) {
     if (!confirm('确定删除这道题吗？\n' + (q.title || q.stem).slice(0, 40))) return;
     var st = curState();
     if (isBuiltinQ(q)) { st.deleted[id] = true; delete st.overrides[id]; } else { st.custom = st.custom.filter(function (x) { return x.id !== id; }); delete st.deleted[id]; }
-    delete st.fav[id]; delete st.wrong[id];
+    delete st.fav[id]; delete st.wrong[id]; delete st.mastered[id];
     save(); toast('已删除'); renderList(body);
   }; });
   Array.prototype.forEach.call(body.querySelectorAll('[data-restore]'), function (b) { b.onclick = function () { delete curState().deleted[b.dataset.restore]; save(); toast('已恢复'); renderList(body); }; });
@@ -803,7 +1027,7 @@ function renderEdit(body) {
   document.getElementById('btnSave').onclick = function () {
     var f = readEditForm();
     var topic = f.newTopic || f.topic; if (!topic) return toast('请选择或输入专题');
-    var nq = { id: editingId || uniqueId('C'), topic: topic, type: f.type, analysis: f.analysis, analysisAI: f.analysisAI, builtin: false };
+    var nq = { id: editingId || uniqueId('C'), topic: topic, type: f.type, analysis: f.analysis, analysisAI: f.analysisAI, builtin: false, createdAt: editingId ? undefined : Date.now() };
     if (f.type === 'code') {
       if (!f.title) return toast('请填写题目名称');
       nq.title = f.title; nq.stem = f.title; nq.desc = f.desc.split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean); nq.refCode = f.refCode; nq.score = f.score; nq.answer = [];
@@ -817,7 +1041,12 @@ function renderEdit(body) {
     }
     var st = curState();
     if (!editingId) { st.custom.push(nq); toast('已新增题目'); }
-    else { var old = byId(editingId); if (old && isBuiltinQ(old)) { st.overrides[editingId] = Object.assign({}, old, nq, { id: editingId, builtin: true }); delete st.deleted[editingId]; } else { nq.id = editingId; st.custom = st.custom.map(function (x) { return x.id === editingId ? nq : x; }); } toast('已保存修改'); }
+    else {
+      var old = byId(editingId);
+      if (old && isBuiltinQ(old)) { st.overrides[editingId] = Object.assign({}, old, nq, { id: editingId, builtin: true, createdAt: old.createdAt, updatedAt: Date.now() }); delete st.deleted[editingId]; }
+      else { nq.id = editingId; nq.createdAt = old && old.createdAt; nq.updatedAt = Date.now(); st.custom = st.custom.map(function (x) { return x.id === editingId ? nq : x; }); }
+      toast('已保存修改');
+    }
     save(); editingId = null; editDraft = null; manageTab = 'list'; managePage();
   };
 }
@@ -828,30 +1057,63 @@ function renderImport(body) {
     '<pre class="example"># 专题十四              ← 可选：设置后续题目的专题\n一、单选题              ← 可选：切换后续题型（单选题/多选题/判断题/填空题/代码题）\n\n1.测试单选题（ B ）。\nA.选项一\nB.选项二\nC.选项三\nD.选项四\n\n2.测试多选题（ A,C ）。\nA.选项一\nB.选项二\nC.选项三\nD.选项四\n\n判断题\n1.Python 是解释型语言。\n答案：正确\n解析：Python 由解释器逐行执行。\n\n填空题\n1.表达式 3 and 5 的值为____。\n答案：5\n\n代码题\n1.求两数之和\n描述：输入两个整数，输出它们的和\n参考代码：\na, b = map(int, input().split())\nprint(a + b)</pre>' +
     '<div class="row" style="margin:12px 0"><label class="small">导入到 <select id="impTarget" style="width:auto"><option value="current">当前题库</option><option value="new">新建题库</option></select></label><label class="small">新题库名称 <input type="text" id="impBankName" placeholder="选择“新建题库”时填写" style="width:auto"></label>' +
     '<label class="small">默认专题 <select id="impTopic" style="width:auto">' + tps.map(function (t) { return '<option>' + esc(t.name) + '</option>'; }).join('') + '</select></label><label class="small">或新专题 <input type="text" id="impNewTopic" placeholder="留空则用左侧" style="width:auto"></label>' +
-    '<label class="small">默认题型 <select id="impType" style="width:auto">' + ALL_TYPES.map(function (t) { return '<option value="' + t + '">' + typeName(t) + '</option>'; }).join('') + '</select></label></div>' +
+    '<label class="small">默认题型 <select id="impType" style="width:auto">' + ALL_TYPES.map(function (t) { return '<option value="' + t + '">' + typeName(t) + '</option>'; }).join('') + '</select></label>' +
+    '<label class="chk small"><input type="checkbox" id="impSkipDup" checked> 跳过重复题</label></div>' +
     '<textarea id="impText" placeholder="在此粘贴题目文本……" style="min-height:220px"></textarea>' +
     '<div class="row" style="margin-top:12px"><button class="btn" id="btnPreview">预览解析结果</button><button class="btn primary" id="btnImport" disabled>导入</button><span class="muted small" id="impInfo"></span></div><div id="impPreview" style="margin-top:12px"></div></section>';
   importParsed = null;
+  var getTarget = function () { var el = document.getElementById('impTarget'); return el ? el.value : 'current'; };
+  var calcDupFlags = function () {
+    if (!importParsed) return [];
+    var existing = {}, batch = {};
+    if (getTarget() !== 'new') questions(curId()).forEach(function (q) { var fp = questionFingerprint(q); if (fp) existing[fp] = true; });
+    return importParsed.questions.map(function (q) {
+      var fp = questionFingerprint(q);
+      var dup = !!(fp && (existing[fp] || batch[fp]));
+      if (fp) batch[fp] = true;
+      return dup;
+    });
+  };
+  var paintPreview = function () {
+    if (!importParsed) return;
+    var flags = calcDupFlags();
+    var dupN = flags.filter(Boolean).length;
+    var skipEl = document.getElementById('impSkipDup');
+    var skipDup = !skipEl || skipEl.checked;
+    document.getElementById('impInfo').textContent = '识别到 ' + importParsed.questions.length + ' 题' + (importParsed.errors.length ? '，' + importParsed.errors.length + ' 处问题' : '') + (dupN ? '，疑似重复 ' + dupN + ' 题' + (skipDup ? '（将跳过）' : '') : '');
+    document.getElementById('impPreview').innerHTML = (importParsed.errors.length ? '<div class="result bad small">' + importParsed.errors.map(esc).join('<br>') + '</div>' : '') +
+      (dupN ? '<div class="result small" style="background:var(--soft);color:var(--muted)">有 ' + dupN + ' 题与当前题库或本批题目内容一致；取消勾选“跳过重复题”仍可强制导入。</div>' : '') +
+      importParsed.questions.map(function (q, i) { return '<div class="list-item"><div class="row between small muted"><span>' + (i + 1) + '. ' + esc(q.topic) + ' ' + typeTag(q.type) + ' · 答案 ' + esc(answerText(q)) + '</span>' + (flags[i] ? '<span class="tag judge">疑似重复</span>' : '') + '</div><div class="stem-sm">' + esc(q.title || q.stem) + '</div></div>'; }).join('');
+  };
   var doParse = function () {
     var topic = document.getElementById('impNewTopic').value.trim() || document.getElementById('impTopic').value;
     importParsed = parseImport(document.getElementById('impText').value, topic, document.getElementById('impType').value);
-    document.getElementById('impInfo').textContent = '识别到 ' + importParsed.questions.length + ' 题' + (importParsed.errors.length ? '，' + importParsed.errors.length + ' 处问题' : '');
     document.getElementById('btnImport').disabled = !importParsed.questions.length;
-    document.getElementById('impPreview').innerHTML = (importParsed.errors.length ? '<div class="result bad small">' + importParsed.errors.map(esc).join('<br>') + '</div>' : '') + importParsed.questions.map(function (q, i) { return '<div class="list-item"><div class="row between small muted"><span>' + (i + 1) + '. ' + esc(q.topic) + ' ' + typeTag(q.type) + ' · 答案 ' + esc(answerText(q)) + '</span></div><div class="stem-sm">' + esc(q.title || q.stem) + '</div></div>'; }).join('');
+    paintPreview();
   };
   document.getElementById('btnPreview').onclick = doParse;
+  document.getElementById('impTarget').onchange = function () { if (importParsed) paintPreview(); };
+  document.getElementById('impSkipDup').onchange = function () { if (importParsed) paintPreview(); };
   document.getElementById('impText').oninput = function () { importParsed = null; document.getElementById('btnImport').disabled = true; document.getElementById('impPreview').innerHTML = ''; document.getElementById('impInfo').textContent = ''; };
   document.getElementById('btnImport').onclick = function () {
     if (!importParsed) return doParse();
-    var target = document.getElementById('impTarget').value;
-    var stamp = Date.now();
-    var qs = importParsed.questions.map(function (q, i) { return Object.assign({}, q, { id: uniqueId('C') + i, builtin: false }); });
+    var target = getTarget();
+    var flags = calcDupFlags();
+    var skipEl = document.getElementById('impSkipDup');
+    var skipDup = !skipEl || skipEl.checked;
+    var skipped = 0;
+    var qs = [];
+    importParsed.questions.forEach(function (q, i) {
+      if (skipDup && flags[i]) { skipped++; return; }
+      qs.push(Object.assign({}, q, { id: uniqueId('C') + i, builtin: false, createdAt: Date.now() }));
+    });
+    if (!qs.length) return toast('没有需要导入的新题（重复题已跳过）');
     if (target === 'new') {
       var name = document.getElementById('impBankName').value.trim(); if (!name) return toast('请填写新题库名称');
       var nb = { id: uniqueId('U'), name: name, subtitle: '导入创建 · ' + qs.length + ' 题', topics: [], questions: qs };
       var names = []; qs.forEach(function (q) { if (names.indexOf(q.topic) < 0) names.push(q.topic); }); nb.topics = names.map(function (n) { return { name: n, title: '' }; });
-      S.userBanks.push(nb); S.current = nb.id; bankState(nb.id); renderBankSelect(); toast('已新建题库「' + name + '」并导入 ' + qs.length + ' 题');
-    } else { curState().custom = curState().custom.concat(qs); toast('已导入 ' + qs.length + ' 题'); }
+      S.userBanks.push(nb); S.current = nb.id; bankState(nb.id); renderBankSelect(); toast('已新建题库「' + name + '」并导入 ' + qs.length + ' 题' + (skipped ? '，跳过重复 ' + skipped + ' 题' : ''));
+    } else { curState().custom = curState().custom.concat(qs); toast('已导入 ' + qs.length + ' 题' + (skipped ? '，跳过重复 ' + skipped + ' 题' : '')); }
     save(); manageTab = 'list'; managePage();
   };
 }
@@ -877,22 +1139,48 @@ function renderBanks(body) {
 }
 function renderData(body) {
   var st = curState();
-  body.innerHTML = '<section class="card"><h3 style="margin-top:0">备份与重置</h3><p class="muted small">所有数据保存在当前浏览器中（本机存储 ' + (storageOk ? '可用' : '不可用') + '，浏览器数据库 ' + (idbOk ? '可用' : '不可用') + '）。换设备或清理浏览器数据前请先导出备份；在新设备上导入即可恢复。当前题库：自定义题目 ' + st.custom.length + ' 题，修改过的内置题目 ' + Object.keys(st.overrides).length + ' 题，已删除题目 ' + Object.keys(st.deleted).length + ' 题。</p>' +
+  body.innerHTML = '<section class="card"><h3 style="margin-top:0">备份与重置</h3><p class="muted small">所有数据保存在当前浏览器中（本机存储 ' + (storageOk ? '可用' : '不可用') + '，浏览器数据库 ' + (idbOk ? '可用' : '不可用') + '）。换设备或清理浏览器数据前请先导出备份；在新设备上导入即可恢复。当前题库：自定义题目 ' + st.custom.length + ' 题，修改过的内置题目 ' + Object.keys(st.overrides).length + ' 题，已删除题目 ' + Object.keys(st.deleted).length + ' 题，已掌握归档 ' + Object.keys(st.mastered || {}).length + ' 题。</p>' +
     '<div class="fld"><span>导出全部备份（所有题库、题目修改、做题记录、错题本、收藏）</span><button class="btn primary" id="btnExport">导出备份文件</button></div>' +
-    '<div class="fld"><span>导入备份（将覆盖当前所有数据）</span><input type="file" id="fileImport" accept=".json,application/json"></div>' +
-    '<div class="fld"><span>清空当前题库的做题记录（保留题目，清空进度、错题本、收藏）</span><button class="btn danger" id="btnClearStats">清空做题记录</button></div>' +
+    '<div class="fld"><span>导入完整备份（将覆盖当前所有数据，自动兼容旧版本）</span><input type="file" id="fileImport" accept=".json,application/json"></div>' +
+    '<div class="fld"><span>导出我的题目包（只含自定义题和内置题修改，不含做题记录、错题和收藏）</span><span class="row"><button class="btn" id="btnExportLocal">导出全部题目</button><button class="btn ghost" id="btnExportLocalCurrent">仅当前题库</button></span></div>' +
+    '<div class="fld"><span>合并导入题目包（按题目内容和 ID 跳过重复，不覆盖做题记录）</span><input type="file" id="fileLocalImport" accept=".json,application/json"></div>' +
+    '<div class="fld"><span>清空当前题库的做题记录（保留题目，清空进度、错题本、已掌握归档和收藏）</span><button class="btn danger" id="btnClearStats">清空做题记录</button></div>' +
     '<div class="fld"><span>撤销对当前题库内置题目的修改与删除</span><button class="btn danger" id="btnRestoreBank">恢复内置题目</button></div>' +
     '<div class="fld"><span>删除当前题库的全部自定义题目</span><button class="btn danger" id="btnClearCustom">删除自定义题目</button></div></section>';
   document.getElementById('btnExport').onclick = exportAll;
+  document.getElementById('btnExportLocal').onclick = function () { downloadLocalPack(''); };
+  document.getElementById('btnExportLocalCurrent').onclick = function () { downloadLocalPack(curId()); };
   document.getElementById('fileImport').onchange = function (e) {
     var f = e.target.files[0]; if (!f) return;
     readTextFile(f, function (txt) {
-      try { var j = JSON.parse(txt); var data = j.format === 'backup' ? j.data : (j.data && j.data.banks ? j.data : null); if (!data || !data.banks) throw new Error('x');
+      try {
+        var j = JSON.parse(txt);
+        var data = j.format === 'backup' ? j.data : (j.data && j.data.banks ? j.data : j);
+        var migrated = migrateState(data);
+        if (!migrated) throw new Error('unsupported backup');
         if (!confirm('导入将覆盖当前所有数据（题库、题目、进度、错题本），确定继续吗？')) return;
-        S = Object.assign(newState(), data); if (!bank(S.current)) S.current = banks()[0].id; ensureTheme(); save(); renderBankSelect(); toast('备份已导入'); managePage();
-      } catch (err) { toast('导入失败：不是有效的备份文件'); } });
+        S = migrated; if (!bank(S.current)) S.current = banks()[0].id; ensureTheme(); save(); renderBankSelect(); toast('备份已导入'); managePage();
+      } catch (err) { toast('导入失败：不是受支持的备份文件'); }
+    });
   };
-  document.getElementById('btnClearStats').onclick = function () { if (confirm('确定清空当前题库的全部做题记录、错题本和收藏吗？')) { st.stats = {}; st.wrong = {}; st.fav = {}; st.session = null; st.exam = null; save(); toast('已清空做题记录'); renderData(body); } };
+  document.getElementById('fileLocalImport').onchange = function (e) {
+    var f = e.target.files[0]; if (!f) return;
+    readTextFile(f, function (txt) {
+      try {
+        var pack = JSON.parse(txt);
+        if (!pack || pack.format !== 'local-questions' || !Array.isArray(pack.banks)) throw new Error('not local pack');
+        if (!confirm('将合并导入题目包，重复题会跳过，且不会改动做题记录。继续吗？')) return;
+        var report = mergeLocalPack(pack);
+        save(); renderBankSelect(); renderData(body);
+        openModal('<h3 style="margin-top:0">题目包导入完成</h3>' +
+          '<p class="small">新增题目 ' + report.added + ' 题；导入内置题修改 ' + report.overrides + ' 项；新建题库 ' + report.createdBanks + ' 个；跳过重复或冲突 ' + report.skipped + ' 项。' +
+          (report.missingBuiltin ? '<br>其中 ' + report.missingBuiltin + ' 个内置题库在当前版本不存在，相关题目已转成独立题库。' : '') + '</p>' +
+          '<div class="row" style="justify-content:flex-end"><button class="btn primary" id="mLocalImportDone">完成</button></div>');
+        document.getElementById('mLocalImportDone').onclick = closeModal;
+      } catch (err) { toast('导入失败：不是有效的本地题目包'); }
+    });
+  };
+  document.getElementById('btnClearStats').onclick = function () { if (confirm('确定清空当前题库的全部做题记录、错题本、已掌握归档和收藏吗？')) { st.stats = {}; st.wrong = {}; st.mastered = {}; st.fav = {}; st.session = null; st.exam = null; save(); toast('已清空做题记录'); renderData(body); } };
   document.getElementById('btnRestoreBank').onclick = function () { if (confirm('确定撤销对当前题库内置题目的修改和删除吗？')) { st.overrides = {}; st.deleted = {}; save(); toast('内置题目已恢复'); renderData(body); } };
   document.getElementById('btnClearCustom').onclick = function () { if (confirm('确定删除当前题库全部 ' + st.custom.length + ' 道自定义题目吗？')) { st.custom = []; save(); toast('已删除自定义题目'); renderData(body); } };
 }
@@ -1270,7 +1558,7 @@ function boot() {
       idbGet(db).then(function (v) {
         var p = parseState(v);
         if (!p) return;
-        S = Object.assign(newState(), p);
+        S = p;
         if (!bank(S.current)) S.current = banks()[0] ? banks()[0].id : '';
         ensureTheme();
         renderBankSelect(); updateSaveState(); router(); save(); toast('已从浏览器数据库恢复上次的数据');
