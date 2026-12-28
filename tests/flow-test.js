@@ -100,7 +100,7 @@ globalThis.confirm = () => true; globalThis.alert = () => {};
 globalThis.indexedDB = undefined;
 const URL = { createObjectURL: () => '', revokeObjectURL() {} }; globalThis.URL = URL; globalThis.Blob = class { };
 
-for (const f of ['bank-shigang.js', 'bank-python.js', 'bank-gongan.js', 'bank-gongan-xxt.js', 'bank-xinli.js', 'study-gongan.js']) new Function(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'))();
+for (const f of ['bank-shigang.js', 'bank-python.js', 'bank-gongan.js', 'bank-gongan-xxt.js', 'bank-xinli.js', 'bank-junshi.js', 'study-gongan.js']) new Function(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'))();
 
 const results = [];
 function check(name, cond, extra) { results.push([cond ? 'PASS' : 'FAIL', name, cond ? '' : String(extra === undefined ? '' : extra)]); }
@@ -122,7 +122,7 @@ function setSession(ids, mode) { const st = T().bankState(S().current); st.sessi
   check('启动后状态已建立', !!S() && S().v === 2);
   check('首页渲染题库名与 180 题', app().includes('中国近现代史纲要') && app().includes('共 180 题'), app().slice(0, 200));
   check('首页渲染 12 个专题卡片', (app().match(/class="card tcard"/g) || []).length === 12);
-  check('题库下拉包含五个题库', (els.bankSelect._h.match(/<option/g) || []).length === 5, els.bankSelect._h);
+  check('题库下拉包含六个题库', (els.bankSelect._h.match(/<option/g) || []).length === 6, els.bankSelect._h);
   check('顶栏显示保存状态', els.saveState._h.includes('数据已保存在本机'), els.saveState._h);
   check('localStorage 写入主存储与镜像', !!store['quiz-hub-v2'] && !!store['quiz-hub-v2-mirror']);
   check('无做题记录时显示备份提示', app().includes('还没有这个题库的做题记录'));
@@ -378,7 +378,7 @@ print("Hello")
   // 新建题库
   go('#/manage'); els.app.querySelectorAll('[data-tab]').find(t => t.dataset.tab === 'banks').click();
   values.newBankName = '测试题库'; els.btnNewBank.onclick();
-  check('新建空题库并切换', S().userBanks.length === 1 && S().current === S().userBanks[0].id && (els.bankSelect._h.match(/<option/g) || []).length === 6, (els.bankSelect._h.match(/<option/g) || []).length);
+  check('新建空题库并切换', S().userBanks.length === 1 && S().current === S().userBanks[0].id && (els.bankSelect._h.match(/<option/g) || []).length === 7, (els.bankSelect._h.match(/<option/g) || []).length);
   go('#/home');
   check('空题库首页提示', app().includes('当前没有题库') || app().includes('共 0 题'), app().slice(0, 120));
   go('#/manage'); els.app.querySelectorAll('[data-tab]').find(t => t.dataset.tab === 'banks').click();
@@ -433,6 +433,27 @@ print("Hello")
   go('#/topic/' + encodeURIComponent('多选题'));
   check('心理学专题页显示多选统计', app().includes('多选题') && app().includes('39'), app().slice(0, 200));
   S().banks.xinli.session = null;
+
+  // 10.8 军事理论题库（5 套测验：100 单选 + 50 多选 + 50 判断，全部 AI 解析）
+  T().setBank('junshi'); go('#/home');
+  check('首页为军事理论题库', app().includes('军事理论题库') && app().includes('共 200 题'), app().slice(0, 160));
+  check('军事题库 5 个专题', (app().match(/class="card tcard"/g) || []).length === 5, (app().match(/class="card tcard"/g) || []).length);
+  const js = T().questions();
+  check('军事题库题型为单选多选判断', js.every(q => ['single', 'multi', 'judge'].includes(q.type)), js.map(q => q.type).filter(t => !['single', 'multi', 'judge'].includes(t)).join(','));
+  check('军事题库单选100多选50判断50',
+    js.filter(q => q.type === 'single').length === 100 && js.filter(q => q.type === 'multi').length === 50 && js.filter(q => q.type === 'judge').length === 50,
+    ['single', 'multi', 'judge'].map(t => t + '=' + js.filter(q => q.type === t).length).join('/'));
+  check('军事题号均为 JS 前缀且不与公安库冲突', js.every(q => /^JS-[SMJ]\d{3}$/.test(q.id)) && js.every(q => ga.every(g => g.id !== q.id)));
+  check('军事判断题无选项且答案为 T/F', js.filter(q => q.type === 'judge').every(q => !q.options && ['T', 'F'].includes(q.answer)),
+    JSON.stringify(js.filter(q => q.type === 'judge').find(q => q.options || !['T', 'F'].includes(q.answer))));
+  check('军事选择题答案合法', js.filter(q => q.type !== 'judge').every(q => Array.isArray(q.answer) && q.answer.length >= 1 &&
+    q.answer.every(a => a.charCodeAt(0) - 65 < q.options.length) && (q.type === 'multi' ? q.answer.length >= 2 : q.answer.length === 1)),
+    js.filter(q => q.type !== 'judge' && (!q.answer || !q.answer.length)).map(q => q.id).join(','));
+  check('军事题库每题都有解析', js.every(q => q.analysis && q.analysis.length >= 12), js.filter(q => !q.analysis || q.analysis.length < 12).map(q => q.id).join(','));
+  check('军事解析全部为 AI 补写标记', js.filter(q => q.analysisAI === true).length === 200, js.filter(q => q.analysisAI !== true).length);
+  go('#/topic/' + encodeURIComponent('第 1 套'));
+  check('军事专题页显示套题与题型', app().includes('第 1 套') && app().includes('单选'), app().slice(0, 200));
+  S().banks.junshi.session = null;
   T().setBank('gongan'); T().save();
 
   // 题型组筛选：随机练习只选大题类
