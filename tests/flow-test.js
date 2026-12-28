@@ -433,6 +433,9 @@ print("Hello")
   check('心理学支持 6 选项多选题', xlM02 && xlM02.options.length === 6 && xlM02.answer.join('') === 'ABDEF', JSON.stringify(xlM02 && [xlM02.options.length, xlM02.answer]));
   check('心理学每题答案合法', xl.every(q => q.answer.length >= 1 && q.answer.every(a => a.charCodeAt(0) - 65 < q.options.length) &&
     (q.type === 'multi' ? q.answer.length >= 2 : q.answer.length === 1)), xl.filter(q => !q.answer.length).map(q => q.id).join(','));
+  check('心理学每题都有解析', xl.every(q => q.analysis && q.analysis.length >= 12), xl.filter(q => !q.analysis || q.analysis.length < 12).map(q => q.id).join(','));
+  check('心理学解析全部为 AI 补写标记', xl.filter(q => q.analysisAI === true).length === 74, xl.filter(q => q.analysisAI !== true).length);
+  check('心理学存疑题 XL-S33 保留争议说明', (T().byId('XL-S33').analysis || '').includes('心境') && (T().byId('XL-S33').analysis || '').includes('以任课教师'), T().byId('XL-S33').analysis);
   go('#/topic/' + encodeURIComponent('多选题'));
   check('心理学专题页显示多选统计', app().includes('多选题') && app().includes('39'), app().slice(0, 200));
   S().banks.xinli.session = null;
