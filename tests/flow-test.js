@@ -405,19 +405,33 @@ print("Hello")
   check('案例题渲染案情与设问', app().includes('帕尔默') && app().includes('（3）'), app().slice(0, 300));
   S().banks.gongan.session = null;
 
-  // 10.6 公安法制基础学习通（7 套练习，独立题库）
+  // GA-M19 据 2026-12-29 学习通新卷修订为五选项 ABCDE（主库不并入新题，仅保留该答案修正）
+  const m19 = T().byId('GA-M19');
+  check('GA-M19 为五选项 ABCDE 且标注 AI 修订', m19 && m19.options.length === 5 &&
+    m19.answer.join('') === 'ABCDE' && m19.analysisAI === true && m19.analysis.includes('党内法规体系'),
+    JSON.stringify(m19 && [m19.options.length, m19.answer, m19.analysisAI]));
+
+  // 10.6 公安法制基础学习通（7 套练习 + 宪法学/警察法学专题，独立题库）
   T().setBank('gongan-xxt'); go('#/home');
-  check('首页为公安法制基础学习通', app().includes('公安法制基础学习通') && app().includes('共 70 题'), app().slice(0, 160));
-  check('学习通题库 7 套专题', (app().match(/class="card tcard"/g) || []).length === 7, (app().match(/class="card tcard"/g) || []).length);
+  check('首页为公安法制基础学习通', app().includes('公安法制基础学习通') && app().includes('共 105 题'), app().slice(0, 160));
+  check('学习通题库 9 个专题（7 套 + 宪法/警察法）', (app().match(/class="card tcard"/g) || []).length === 9, (app().match(/class="card tcard"/g) || []).length);
   const xx = T().questions();
   check('学习通题库只有单选与多选', xx.every(q => q.type === 'single' || q.type === 'multi'), xx.map(q => q.type).filter(t => t !== 'single' && t !== 'multi').join(','));
-  check('学习通题库单选 46 多选 24', xx.filter(q => q.type === 'single').length === 46 && xx.filter(q => q.type === 'multi').length === 24,
+  check('学习通题库单选 71 多选 34', xx.filter(q => q.type === 'single').length === 71 && xx.filter(q => q.type === 'multi').length === 34,
     xx.filter(q => q.type === 'single').length + '/' + xx.filter(q => q.type === 'multi').length);
-  check('学习通题号与公安题库不重复', xx.every(q => ga.every(g => g.id !== q.id)));
+  check('学习通题号均为 XXT 前缀且与公安题库不重复', xx.every(q => /^XXT\d+-[SM]\d{2}$/.test(q.id)) && xx.every(q => ga.every(g => g.id !== q.id)),
+    xx.filter(q => !/^XXT/.test(q.id)).map(q => q.id).join(','));
   check('学习通题库每题都有解析', xx.every(q => q.analysis && q.analysis.length >= 10), xx.filter(q => !q.analysis).map(q => q.id).join(','));
-  check('学习通 AI 补写的解析有标记', xx.filter(q => q.analysisAI).length === 60, xx.filter(q => q.analysisAI).length);
+  check('学习通 AI 补写的解析有标记（原 60 + 新增 5）', xx.filter(q => q.analysisAI).length === 65, xx.filter(q => q.analysisAI).length);
+  check('新增宪法学 15 题、警察法学 20 题',
+    xx.filter(q => q.topic === '宪法学').length === 15 && xx.filter(q => q.topic === '警察法学').length === 20,
+    '宪法=' + xx.filter(q => q.topic === '宪法学').length + ' 警察法=' + xx.filter(q => q.topic === '警察法学').length);
+  check('新增题使用 XXT8/XXT9 编号', xx.filter(q => q.topic === '宪法学').every(q => /^XXT8-/.test(q.id)) &&
+    xx.filter(q => q.topic === '警察法学').every(q => /^XXT9-/.test(q.id)));
   go('#/topic/' + encodeURIComponent('第 1 套'));
   check('学习通专题页显示单选与多选', app().includes('第 1 套') && app().includes('单选') && app().includes('多选'), app().slice(0, 200));
+  go('#/topic/' + encodeURIComponent('警察法学'));
+  check('警察法学专题页可打开并显示题目', app().includes('警察法学') && app().includes('单选'), app().slice(0, 200));
   S().banks['gongan-xxt'].session = null;
 
   // 10.7 大学心理学客观题（35 单选 + 39 多选，红色标注答案）
