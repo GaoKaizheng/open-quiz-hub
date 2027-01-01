@@ -454,25 +454,36 @@ print("Hello")
   check('心理学专题页显示多选统计', app().includes('多选题') && app().includes('39'), app().slice(0, 200));
   S().banks.xinli.session = null;
 
-  // 10.8 军事理论题库（5 套测验：100 单选 + 50 多选 + 50 判断，全部 AI 解析）
+  // 10.8 军事理论题库（5 套测验 + 写作题：103 单选 + 51 多选 + 50 判断 + 3 写作；原 200 题为 AI 解析，2027-01-01 据 HTML 补录 7 题）
   T().setBank('junshi'); go('#/home');
-  check('首页为军事理论题库', app().includes('军事理论题库') && app().includes('共 200 题'), app().slice(0, 160));
-  check('军事题库 5 个专题', (app().match(/class="card tcard"/g) || []).length === 5, (app().match(/class="card tcard"/g) || []).length);
+  check('首页为军事理论题库', app().includes('军事理论题库') && app().includes('共 207 题'), app().slice(0, 160));
+  check('军事题库 6 个专题（5 套 + 写作题）', (app().match(/class="card tcard"/g) || []).length === 6, (app().match(/class="card tcard"/g) || []).length);
   const js = T().questions();
-  check('军事题库题型为单选多选判断', js.every(q => ['single', 'multi', 'judge'].includes(q.type)), js.map(q => q.type).filter(t => !['single', 'multi', 'judge'].includes(t)).join(','));
-  check('军事题库单选100多选50判断50',
-    js.filter(q => q.type === 'single').length === 100 && js.filter(q => q.type === 'multi').length === 50 && js.filter(q => q.type === 'judge').length === 50,
-    ['single', 'multi', 'judge'].map(t => t + '=' + js.filter(q => q.type === t).length).join('/'));
-  check('军事题号均为 JS 前缀且不与公安库冲突', js.every(q => /^JS-[SMJ]\d{3}$/.test(q.id)) && js.every(q => ga.every(g => g.id !== q.id)));
+  check('军事题库题型为单选多选判断写作', js.every(q => ['single', 'multi', 'judge', 'essay'].includes(q.type)), js.map(q => q.type).filter(t => !['single', 'multi', 'judge', 'essay'].includes(t)).join(','));
+  check('军事题库单选103多选51判断50写作3',
+    js.filter(q => q.type === 'single').length === 103 && js.filter(q => q.type === 'multi').length === 51 && js.filter(q => q.type === 'judge').length === 50 && js.filter(q => q.type === 'essay').length === 3,
+    ['single', 'multi', 'judge', 'essay'].map(t => t + '=' + js.filter(q => q.type === t).length).join('/'));
+  check('军事题号均为 JS 前缀且不与公安库冲突', js.every(q => /^JS-[SMJE]\d{3}$/.test(q.id)) && js.every(q => ga.every(g => g.id !== q.id)));
   check('军事判断题无选项且答案为 T/F', js.filter(q => q.type === 'judge').every(q => !q.options && ['T', 'F'].includes(q.answer)),
     JSON.stringify(js.filter(q => q.type === 'judge').find(q => q.options || !['T', 'F'].includes(q.answer))));
-  check('军事选择题答案合法', js.filter(q => q.type !== 'judge').every(q => Array.isArray(q.answer) && q.answer.length >= 1 &&
+  check('军事选择题答案合法', js.filter(q => ['single', 'multi'].includes(q.type)).every(q => Array.isArray(q.answer) && q.answer.length >= 1 &&
     q.answer.every(a => a.charCodeAt(0) - 65 < q.options.length) && (q.type === 'multi' ? q.answer.length >= 2 : q.answer.length === 1)),
-    js.filter(q => q.type !== 'judge' && (!q.answer || !q.answer.length)).map(q => q.id).join(','));
+    js.filter(q => ['single', 'multi'].includes(q.type) && (!q.answer || !q.answer.length)).map(q => q.id).join(','));
+  check('军事写作题参考答案完整且 answer 为空数组', js.filter(q => q.type === 'essay').every(q => Array.isArray(q.answer) && q.answer.length === 0 && q.answerText && q.answerText.length > 30 && q.analysis),
+    js.filter(q => q.type === 'essay').map(q => q.id + ':' + (q.answerText || '').length).join(','));
   check('军事题库每题都有解析', js.every(q => q.analysis && q.analysis.length >= 12), js.filter(q => !q.analysis || q.analysis.length < 12).map(q => q.id).join(','));
-  check('军事解析全部为 AI 补写标记', js.filter(q => q.analysisAI === true).length === 200, js.filter(q => q.analysisAI !== true).length);
+  const htmlAdded = ['JS-S101', 'JS-S102', 'JS-S103', 'JS-M051', 'JS-E001', 'JS-E002', 'JS-E003'];
+  check('军事原 200 题保留 AI 标记且 HTML 补录 7 题不打 AI 标记',
+    js.filter(q => q.analysisAI === true).length === 200 &&
+    htmlAdded.every(id => { const q = js.find(x => x.id === id); return q && q.analysisAI !== true; }),
+    'AI=' + js.filter(q => q.analysisAI === true).length + '; 误标=' + htmlAdded.filter(id => { const q = js.find(x => x.id === id); return q && q.analysisAI === true; }).join(','));
+  check('军事 HTML 补录题号与写作专题齐全',
+    htmlAdded.every(id => js.some(q => q.id === id)) && js.filter(q => q.topic === '写作题').length === 3,
+    htmlAdded.filter(id => !js.some(q => q.id === id)).join(','));
   go('#/topic/' + encodeURIComponent('第 1 套'));
   check('军事专题页显示套题与题型', app().includes('第 1 套') && app().includes('单选'), app().slice(0, 200));
+  go('#/topic/' + encodeURIComponent('写作题'));
+  check('军事写作题专题页可打开', app().includes('写作题'), app().slice(0, 160));
   S().banks.junshi.session = null;
   T().setBank('gongan'); T().save();
 
